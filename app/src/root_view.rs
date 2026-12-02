@@ -10,7 +10,6 @@ use crate::tab::TabData;
 use crate::terminal::available_shells::AvailableShell;
 use crate::terminal::general_settings::GeneralSettings;
 use crate::terminal::keys_settings::KeysSettings;
-use crate::terminal::shell::ShellType;
 use crate::terminal::view::cell_size_and_padding;
 use crate::util::bindings::{self, is_binding_pty_compliant};
 use crate::window_settings::WindowSettings;
@@ -133,10 +132,9 @@ pub struct OpenPath {
     pub path: PathBuf,
 }
 
-// Arguments for actions that run a command that should start a subshell.
-pub struct SubshellCommandArg {
+/// A command to prepare in a new terminal tab.
+pub struct TerminalCommandArg {
     pub command: String,
-    pub shell_type: Option<ShellType>,
 }
 
 /// Identifies the tab independently of its position when the menu action was dispatched.
@@ -156,8 +154,8 @@ pub fn init(app: &mut AppContext) {
         let _ = open_new_from_path(arg, ctx);
     });
     app.add_global_action(
-        "root_view:open_new_tab_insert_subshell_command_and_bootstrap_if_supported",
-        open_new_tab_insert_subshell_command_and_bootstrap_if_supported,
+        "root_view:open_new_tab_with_command",
+        open_new_tab_with_command,
     );
     app.add_global_action("root_view:send_feedback", send_feedback);
     app.add_global_action("root_view:move_tab_to_new_window", |arg, ctx| {
@@ -387,7 +385,6 @@ fn move_tab_to_new_window(arg: &MoveTabToNewWindowArg, ctx: &mut AppContext) -> 
                 });
                 root.read(ctx, |root, _| root.workspace.clone())
                     .update(ctx, |workspace, ctx| {
-                        workspace.rebind_transferred_file_uploads(&source_workspace, ctx);
                         workspace.rebind_transferred_settings_pane(&source_workspace, ctx);
                     });
                 root.update(ctx, |root, ctx| {
@@ -690,15 +687,8 @@ fn open_new_with_shell(shell: &Option<AvailableShell>, ctx: &mut AppContext) {
     open_new_window_get_handles(shell.to_owned(), ctx);
 }
 
-/// Global action that performs a few steps:
-/// 1. Open a new tab, or open a window if there is none.
-/// 2. Set the terminal input buffer to a command that should open a subshell
-/// 3. Set a flag that we should automatically bootstrap that subshell if its we can boostrap its
-/// [`ShellType`].
-fn open_new_tab_insert_subshell_command_and_bootstrap_if_supported(
-    arg: &SubshellCommandArg,
-    ctx: &mut AppContext,
-) {
+/// Open a terminal tab and prepare its command without submitting it.
+fn open_new_tab_with_command(arg: &TerminalCommandArg, ctx: &mut AppContext) {
     let root_view_handle: Option<ViewHandle<RootView>> = ctx
         .windows()
         .frontmost_window_id()
@@ -717,7 +707,7 @@ fn open_new_tab_insert_subshell_command_and_bootstrap_if_supported(
     };
 
     root_view_handle.update(ctx, |root_view, ctx| {
-        root_view.insert_subshell_command_and_bootstrap_if_supported(arg, ctx);
+        root_view.prepare_command(arg, ctx);
     });
 }
 
@@ -1144,24 +1134,13 @@ impl RootView {
         true
     }
 
-    /// Insert a command that should create a subshell. If we support bootstrapping AKA
-    /// "warpifying" its [`ShellType`], set a flag to automatically bootstrap it when the command's
-    /// block receives the [`AfterBlockStarted`] event.
-    pub fn insert_subshell_command_and_bootstrap_if_supported(
-        &mut self,
-        arg: &SubshellCommandArg,
-        ctx: &mut ViewContext<Self>,
-    ) -> bool {
+    /// Prepare a command in the active terminal tab.
+    pub fn prepare_command(&mut self, arg: &TerminalCommandArg, ctx: &mut ViewContext<Self>) {
         let window_id = ctx.window_id();
         self.workspace.update(ctx, |workspace, ctx| {
-            workspace.insert_subshell_command_and_bootstrap_if_supported(
-                &arg.command,
-                arg.shell_type,
-                ctx,
-            );
+            workspace.prepare_command(&arg.command, ctx);
             ctx.windows().show_window_and_focus_app(window_id);
         });
-        true
     }
 
     pub fn open_settings_page_in_existing_window(

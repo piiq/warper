@@ -3,6 +3,28 @@ use std::fs;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use super::*;
+
+#[test]
+fn initialized_terminal_ignores_another_shell_bootstrap() {
+    let mut terminal = TerminalModel::mock(None, None);
+    let session_id = terminal.block_list().active_block().session_id();
+    let block_count = terminal.block_list().blocks().len();
+    assert!(terminal.block_list().is_bootstrapped());
+
+    terminal.init_shell(InitShellValue {
+        session_id: SessionId::from(42),
+        shell: "zsh".to_owned(),
+        ..Default::default()
+    });
+
+    assert_eq!(
+        terminal.block_list().active_block().session_id(),
+        session_id
+    );
+    assert_eq!(terminal.block_list().blocks().len(), block_count);
+    assert!(terminal.pending_session_info.is_none());
+    assert!(terminal.block_list().is_bootstrapped());
+}
 use crate::terminal::model::ansi::Handler;
 use crate::terminal::model::block::{BlockId, SerializedBlock};
 use crate::terminal::model::bootstrap::BootstrapStage;
@@ -13,7 +35,6 @@ use crate::terminal::model::selection::ExpandedSelectionRange;
 use chrono::{DateTime, Local};
 use vec1::vec1;
 use warp_core::command::ExitCode;
-use warp_terminal::model::ansi::ClearMode;
 use warpui::text::str_to_byte_vec;
 use warpui::text::SelectionType;
 
@@ -133,71 +154,6 @@ fn handles_inline_iterm_image_payload() {
     assert!(metadata.inline);
     assert_eq!(metadata.image_size.x(), 1.0);
     assert_eq!(metadata.image_size.y(), 1.0);
-}
-
-// Ensures that an ssh session successfully bootstraps even if the block list is empty.
-#[test]
-fn ssh_bootstraps_if_blocklist_empty() {
-    let mut terminal = TerminalModel::mock(None, None);
-    terminal.command_finished(Default::default());
-    terminal.precmd(Default::default());
-    terminal.command_finished(Default::default());
-    terminal.precmd(Default::default());
-
-    let bootstrapped_value = BootstrappedValue {
-        session_id: None,
-        histfile: None,
-        shell: String::from("bash"),
-        home_dir: None,
-        path: None,
-        editor: None,
-        env_var_names: None,
-        aliases: None,
-        abbreviations: None,
-        function_names: None,
-        builtins: None,
-        keywords: None,
-        shell_version: None,
-        shell_options: None,
-        shell_plugins: None,
-        rcfiles_start_time: None,
-        rcfiles_end_time: None,
-        vi_mode_enabled: None,
-        os_category: None,
-        linux_distribution: None,
-        wsl_name: None,
-        shell_path: None,
-    };
-    terminal.bootstrapped(bootstrapped_value.clone());
-    terminal.command_finished(Default::default());
-    terminal.block_list_mut().precmd(Default::default());
-
-    assert!(terminal.is_active_block_bootstrapped());
-
-    // Clear all the blocks in the blocklist.
-    terminal.clear_screen(ClearMode::ResetAndClear);
-
-    terminal.ssh(SSHValue::default());
-    terminal.init_shell(InitShellValue {
-        shell: "bash".into(),
-        user: "zach".to_owned(),
-        hostname: "sf".to_owned(),
-        session_id: 0.into(),
-        ..Default::default()
-    });
-
-    // The active block should no longer be considered bootstrapped after the init shell call.
-    assert!(!terminal.is_active_block_bootstrapped());
-
-    terminal.command_finished(Default::default());
-    terminal.precmd(PrecmdValue::default());
-    terminal.command_finished(Default::default());
-    terminal.precmd(Default::default());
-    terminal.bootstrapped(bootstrapped_value);
-    terminal.command_finished(Default::default());
-    terminal.precmd(Default::default());
-
-    assert!(terminal.is_active_block_bootstrapped());
 }
 
 #[test]

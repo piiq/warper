@@ -20,7 +20,6 @@ pub mod preview_config_migration;
 pub mod secret_redaction;
 pub mod settings;
 pub mod step;
-pub mod subshell;
 pub mod tab;
 pub mod terminal;
 pub mod themes;

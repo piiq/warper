@@ -5,14 +5,12 @@ mod alias_expansion;
 mod notifications_discovery;
 mod notifications_error;
 mod shell_process_terminated;
-mod ssh;
 mod vim_mode;
 
 pub use alias_expansion::*;
 pub use notifications_discovery::*;
 pub use notifications_error::*;
 pub use shell_process_terminated::*;
-pub use ssh::*;
 pub use vim_mode::*;
 
 use pathfinder_color::ColorU;
@@ -52,15 +50,12 @@ pub const INLINE_BANNER_BUTTON_HOVER_OPACITY: u8 = 25;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum InlineBannerStyle {
     /// Styling for an inline banner that is requesting user action.
-    /// Mock: https://www.figma.com/file/vgZqQ1YvHgFrAX83QO9DkB/SSH-wrapper?node-id=2%3A95
     CallToAction,
     /// Styling for an inline banner that is giving the user low-priority
     /// information.
-    /// Mock: https://www.figma.com/file/vgZqQ1YvHgFrAX83QO9DkB/SSH-wrapper?node-id=201%3A418
     LowPriority,
     /// Styling for an inline banner that is giving the user very low-priority
     /// information.
-    /// Mock: https://www.figma.com/file/vgZqQ1YvHgFrAX83QO9DkB/SSH-wrapper?node-id=201%3A570
     VeryLowPriority,
 }
 

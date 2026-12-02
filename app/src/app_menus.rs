@@ -38,8 +38,6 @@ const SHOW_BOOTSTRAP_BLOCK_MENU_ITEM_NAME: &str = "Show Initialization Block";
 const HIDE_BOOTSTRAP_BLOCK_MENU_ITEM_NAME: &str = "Hide Initialization Block";
 const SHOW_IN_BAND_COMMAND_BLOCKS_MENU_ITEM_NAME: &str = "Show In-band Command Blocks";
 const HIDE_IN_BAND_COMMAND_BLOCKS_MENU_ITEM_NAME: &str = "Hide In-band Command Blocks";
-const SHOW_SSH_COMMAND_BLOCKS_MENU_ITEM_NAME: &str = "Show SSH Command Blocks";
-const HIDE_SSH_COMMAND_BLOCKS_MENU_ITEM_NAME: &str = "Hide SSH Command Blocks";
 const EXPORT_DEFAULT_SETTINGS_CSV_MENU_ITEM_NAME: &str =
     "Export Default Settings as CSV to home dir";
 
@@ -496,37 +494,6 @@ fn block_menu_debug_items() -> Vec<MenuItem> {
                 HIDE_IN_BAND_COMMAND_BLOCKS_MENU_ITEM_NAME.to_owned()
             } else {
                 SHOW_IN_BAND_COMMAND_BLOCKS_MENU_ITEM_NAME.to_owned()
-            };
-
-            MenuItemPropertyChanges {
-                name: Some(name),
-                ..Default::default()
-            }
-        },
-        None,
-    )));
-
-    items.push(MenuItem::Custom(CustomMenuItem::new(
-        SHOW_SSH_COMMAND_BLOCKS_MENU_ITEM_NAME,
-        move |ctx| {
-            let handle = BlockVisibilitySettings::handle(ctx);
-            handle.update(ctx, |block_visibility_settings, ctx| {
-                let new_value = !block_visibility_settings.should_show_ssh_block.value();
-                if let Err(e) = block_visibility_settings
-                    .should_show_ssh_block
-                    .set_value(new_value, ctx)
-                {
-                    log::error!("Failed to persist 'Show ssh command blocks' setting: {e}");
-                }
-            });
-        },
-        move |_props, ctx| {
-            let name = if BlockVisibilitySettings::handle(ctx).read(ctx, |settings, _ctx| {
-                *settings.should_show_ssh_block.value()
-            }) {
-                HIDE_SSH_COMMAND_BLOCKS_MENU_ITEM_NAME.to_owned()
-            } else {
-                SHOW_SSH_COMMAND_BLOCKS_MENU_ITEM_NAME.to_owned()
             };
 
             MenuItemPropertyChanges {

@@ -122,7 +122,6 @@ integration_tests! {
     test_synced_panes_long_running_commands,
     test_synced_inputs_terminal_mode_change_view_focus,
 
-    test_can_auto_bootstrap,
 
     // Disabled due to flakiness on CI.
     #[ignore]

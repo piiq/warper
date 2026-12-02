@@ -3,7 +3,6 @@ use crate::{
     appearance::Appearance,
     ui_components::{blended_colors, buttons::icon_button, icons::Icon},
 };
-use std::iter;
 use warpui::{
     elements::{
         Border, Container, CornerRadius, CrossAxisAlignment, Empty, Flex, HighlightedRange,
@@ -88,37 +87,6 @@ pub fn render_code_block_plain(
             CODE_BLOCK_CORNER_RADIUS,
         )))
         .finish()
-}
-pub fn render_runnable_code_snippet(
-    code_snippet: &str,
-    language: Option<&str>,
-    on_execute: Option<HandleCode>,
-    on_copy: Option<HandleCode>,
-    mouse_handles: Option<CodeSnippetButtonHandles>,
-    app: &AppContext,
-) -> Box<dyn Element> {
-    let appearance = Appearance::as_ref(app);
-    let theme = appearance.theme();
-    let language_text = language.map(|language| {
-        Text::new_inline(
-            language.to_owned(),
-            appearance.monospace_font_family(),
-            appearance.monospace_font_size(),
-        )
-        .with_color(blended_colors::text_sub(theme, theme.surface_3()))
-        .finish()
-    });
-    render_code_block_plain(
-        code_snippet,
-        Box::new(iter::empty()),
-        CodeBlockOptions {
-            on_execute,
-            on_copy,
-            footer_element: language_text,
-            mouse_handles,
-        },
-        app,
-    )
 }
 #[allow(clippy::too_many_arguments)]
 fn render_plain_code_block_internal(

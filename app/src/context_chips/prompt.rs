@@ -304,8 +304,6 @@ impl PromptConfiguration {
         let mut chips = vec![
             ContextChipKind::CondaEnvironment,
             ContextChipKind::VirtualEnvironment,
-            ContextChipKind::Ssh,
-            ContextChipKind::Subshell,
             ContextChipKind::NodeVersion,
             ContextChipKind::WorkingDirectory,
             ContextChipKind::ShellGitBranch,

@@ -5,7 +5,6 @@ use crate::terminal::model::session::SessionId;
 use ordered_float::OrderedFloat;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
-use std::path::PathBuf;
 use warp_core::command::ExitCode;
 
 /// Indicates that the following JSON-encoded message is hex-encoded for Warp's lifecycle hooks.
@@ -49,12 +48,7 @@ pub(super) enum DProtoHook {
         // functionally needs to be wrapped in an `Box`.
         value: Box<BootstrappedValue>,
     },
-    PreInteractiveSSHSession {
-        value: PreInteractiveSSHSessionValue,
-    },
-    SSH {
-        value: SSHValue,
-    },
+
     InitShell {
         value: InitShellValue,
     },
@@ -63,28 +57,6 @@ pub(super) enum DProtoHook {
     },
     Clear {
         value: ClearValue,
-    },
-    InitSubshell {
-        value: InitSubshellValue,
-    },
-    SourcedRcFileForWarp {
-        value: SourcedRcFileForWarpValue,
-    },
-    InitSsh {
-        value: InitSshValue,
-    },
-    RemoteWarpificationIsUnavailable {
-        // If a value is provided, it's suggesting a way to install TMUX on the remote.
-        value: WarpificationUnavailableReason,
-    },
-    SshTmuxInstaller {
-        value: String,
-    },
-    TmuxInstallFailed {
-        value: TmuxInstallFailedInfo,
-    },
-    ExitShell {
-        value: ExitShellValue,
     },
 }
 
@@ -95,125 +67,49 @@ impl DProtoHook {
             DProtoHook::Precmd { .. } => "Precmd",
             DProtoHook::Preexec { .. } => "Preexec",
             DProtoHook::Bootstrapped { .. } => "Bootstrapped",
-            DProtoHook::PreInteractiveSSHSession { .. } => "PreInteractiveSSHSession",
-            DProtoHook::SSH { .. } => "SSH",
+
             DProtoHook::InitShell { .. } => "InitShell",
             DProtoHook::InputBuffer { .. } => "InputBuffer",
             DProtoHook::Clear { .. } => "Clear",
-            DProtoHook::InitSubshell { .. } => "InitSubshell",
-            DProtoHook::SourcedRcFileForWarp { .. } => "SourcedRcFileForWarp",
-            DProtoHook::InitSsh { .. } => "InitSsh",
-            DProtoHook::RemoteWarpificationIsUnavailable { .. } => {
-                "RemoteWarpificationIsUnavailable"
-            }
-            DProtoHook::SshTmuxInstaller { .. } => "SshTmuxInstaller",
-            DProtoHook::TmuxInstallFailed { .. } => "TmuxInstallFailed",
-            DProtoHook::ExitShell { .. } => "ExitShell",
         }
     }
 
-    /// Extracts the session_id from whichever variant carries it. Returns `None`
-    /// for hook types that don't (yet) include a session_id field.
     pub fn session_id(&self) -> Option<SessionId> {
         match self {
-            DProtoHook::InitShell { value } => Some(value.session_id),
-            DProtoHook::Precmd { value } => value.session_id.map(SessionId::from),
-            DProtoHook::ExitShell { value } => Some(value.session_id),
-            DProtoHook::Preexec { value } => value.session_id.map(SessionId::from),
-            DProtoHook::CommandFinished { value } => value.session_id.map(SessionId::from),
-            DProtoHook::Bootstrapped { value } => value.session_id.map(SessionId::from),
-            DProtoHook::InputBuffer { value } => value.session_id.map(SessionId::from),
-            DProtoHook::Clear { value } => value.session_id.map(SessionId::from),
-            DProtoHook::PreInteractiveSSHSession { value } => value.session_id.map(SessionId::from),
-            DProtoHook::SSH { value } => value.session_id.map(SessionId::from),
-            DProtoHook::InitSubshell { value } => value.session_id.map(SessionId::from),
-            DProtoHook::InitSsh { value } => value.session_id.map(SessionId::from),
-            DProtoHook::SourcedRcFileForWarp { .. }
-            | DProtoHook::RemoteWarpificationIsUnavailable { .. }
-            | DProtoHook::SshTmuxInstaller { .. }
-            | DProtoHook::TmuxInstallFailed { .. } => None,
+            Self::InitShell { value } => Some(value.session_id),
+            Self::Precmd { value } => value.session_id.map(SessionId::from),
+            Self::Preexec { value } => value.session_id.map(SessionId::from),
+            Self::CommandFinished { value } => value.session_id.map(SessionId::from),
+            Self::Bootstrapped { value } => value.session_id.map(SessionId::from),
+            Self::InputBuffer { value } => value.session_id.map(SessionId::from),
+            Self::Clear { value } => value.session_id.map(SessionId::from),
         }
     }
 
-    /// Returns whether this hook mutates terminal/session state enough to require a recognized
-    /// session_id before dispatch.
-    pub fn requires_registered_session(&self) -> bool {
-        match self {
-            DProtoHook::CommandFinished { .. }
-            | DProtoHook::Precmd { .. }
-            | DProtoHook::Preexec { .. }
-            | DProtoHook::Bootstrapped { .. }
-            | DProtoHook::PreInteractiveSSHSession { .. }
-            | DProtoHook::SSH { .. }
-            | DProtoHook::InitShell { .. }
-            | DProtoHook::InputBuffer { .. }
-            | DProtoHook::Clear { .. }
-            | DProtoHook::InitSubshell { .. }
-            | DProtoHook::InitSsh { .. }
-            | DProtoHook::ExitShell { .. } => true,
-            DProtoHook::SourcedRcFileForWarp { .. }
-            | DProtoHook::RemoteWarpificationIsUnavailable { .. }
-            | DProtoHook::SshTmuxInstaller { .. }
-            | DProtoHook::TmuxInstallFailed { .. } => false,
-        }
-    }
-
-    /// This function exists because there doesn't yet exist meaningful defaults for all shell
-    /// hooks.
     pub fn default_from_name(hook: &str) -> Option<Self> {
         match hook {
-            "CommandFinished" => Some(DProtoHook::CommandFinished {
+            "CommandFinished" => Some(Self::CommandFinished {
                 value: Default::default(),
             }),
-            "Precmd" => Some(DProtoHook::Precmd {
+            "Precmd" => Some(Self::Precmd {
                 value: Default::default(),
             }),
-            "Preexec" => Some(DProtoHook::Preexec {
+            "Preexec" => Some(Self::Preexec {
                 value: Default::default(),
             }),
-            "Bootstrapped" => Some(DProtoHook::Bootstrapped {
+            "Bootstrapped" => Some(Self::Bootstrapped {
                 value: Default::default(),
             }),
-            "PreInteractiveSSHSession" => Some(DProtoHook::PreInteractiveSSHSession {
+            "InitShell" => Some(Self::InitShell {
                 value: Default::default(),
             }),
-            "SSH" => Some(DProtoHook::SSH {
+            "InputBuffer" => Some(Self::InputBuffer {
                 value: Default::default(),
             }),
-            "InitShell" => Some(DProtoHook::InitShell {
+            "Clear" => Some(Self::Clear {
                 value: Default::default(),
             }),
-            "InputBuffer" => Some(DProtoHook::InputBuffer {
-                value: Default::default(),
-            }),
-            "Clear" => Some(DProtoHook::Clear {
-                value: Default::default(),
-            }),
-            "InitSubshell" => Some(DProtoHook::InitSubshell {
-                value: Default::default(),
-            }),
-            "SourcedRcFileForWarp" => Some(DProtoHook::SourcedRcFileForWarp {
-                value: Default::default(),
-            }),
-            "InitSsh" => Some(DProtoHook::InitSsh {
-                value: Default::default(),
-            }),
-            "SshTmuxInstaller" => Some(DProtoHook::SshTmuxInstaller {
-                value: Default::default(),
-            }),
-            "TmuxInstallFailed" => Some(DProtoHook::TmuxInstallFailed {
-                value: Default::default(),
-            }),
-            "ExitShell" => Some(DProtoHook::ExitShell {
-                value: Default::default(),
-            }),
-            _ => {
-                debug_assert!(
-                    false,
-                    "We do not yet support receiving the {hook} hook via key-value pairs"
-                );
-                None
-            }
+            _ => None,
         }
     }
 
@@ -280,9 +176,7 @@ impl DProtoHook {
                 "shell" => {
                     value.shell = v;
                 }
-                "is_subshell" => {
-                    value.is_subshell = v.parse::<bool>().ok().unwrap_or_default();
-                }
+
                 "user" => {
                     value.user = trim_null_byte(v);
                 }
@@ -364,21 +258,7 @@ impl DProtoHook {
                     log::warn!("Tried to add unknown field {key} to Preexec hook");
                 }
             },
-            DProtoHook::PreInteractiveSSHSession { value } => match key.as_ref() {
-                "session_id" => value.session_id = v.parse::<u64>().ok(),
-                _ => {
-                    log::warn!("Tried to add unknown field {key} to PreInteractiveSSHSession hook");
-                }
-            },
-            DProtoHook::SSH { value } => match key.as_ref() {
-                "socket_path" => value.socket_path = v.into(),
-                "remote_shell" => value.remote_shell = v,
-                "session_id" => value.session_id = v.parse::<u64>().ok(),
-                "remote_session_id" => value.remote_session_id = v.parse::<u64>().ok(),
-                _ => {
-                    log::warn!("Tried to add unknown field {key} to SSH hook");
-                }
-            },
+
             DProtoHook::Clear { value } => match key.as_ref() {
                 "session_id" => value.session_id = v.parse::<u64>().ok(),
                 _ => {
@@ -394,92 +274,10 @@ impl DProtoHook {
                     log::warn!("Tried to add unknown field {key} to InputBuffer hook");
                 }
             },
-            DProtoHook::InitSubshell { value } => match key.as_ref() {
-                "shell" => value.shell = v,
-                "uname" => value.uname = map_empty_to_none(v),
-                "session_id" => value.session_id = v.parse::<u64>().ok(),
-                _ => {
-                    log::warn!("Tried to add unknown field {key} to InitSubshell hook");
-                }
-            },
-            DProtoHook::InitSsh { value } => match key.as_ref() {
-                "shell" => value.shell = v,
-                "uname" => value.uname = map_empty_to_none(v),
-                "session_id" => value.session_id = v.parse::<u64>().ok(),
-                _ => {
-                    log::warn!("Tried to add unknown field {key} to InitSsh hook");
-                }
-            },
-            DProtoHook::ExitShell { value } => match key.as_ref() {
-                "session_id" => {
-                    value.session_id = v.parse::<u64>().ok().map(Into::into).unwrap_or_default()
-                }
-                _ => {
-                    log::warn!("Tried to add unknown field {key} to ExitShell hook");
-                }
-            },
-            _ => {
-                debug_assert!(
-                    false,
-                    "Populating fields of the {} hook is not yet supported via key-value pairs",
-                    self.name()
-                );
-            }
         }
     }
 }
 
-/// Details that help us determine which, if any, of our TMUX install scripts
-/// we should suggest to the user.
-#[derive(Clone, Debug, Deserialize, Default, Serialize, PartialEq, Eq)]
-pub struct SystemDetails {
-    #[serde(alias = "os")]
-    pub operating_system: String,
-    #[serde(alias = "pkg")]
-    pub package_manager: String,
-    pub shell: String,
-    /// Is the user's home directory writable? This is None if we haven't gathered that
-    /// information.
-    pub writable_home: Option<bool>,
-}
-
-/// The reason that warpification was not available when the user tried
-/// to warpify.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all(serialize = "snake_case"))]
-pub enum WarpificationUnavailableReason {
-    TmuxFailed,
-    UnsupportedTmuxVersion {
-        #[serde(flatten)]
-        system_details: SystemDetails,
-    },
-    TmuxNotInstalled {
-        #[serde(flatten)]
-        system_details: SystemDetails,
-        root_access: String,
-    },
-    UnsupportedShell {
-        shell_name: String,
-    },
-    Timeout {
-        is_tmux_install: bool,
-        is_shell_detection: bool,
-        #[serde(flatten)]
-        system_details: Option<SystemDetails>,
-    },
-    TmuxInstallFailed {
-        #[serde(flatten)]
-        system_details: Option<SystemDetails>,
-        line: Option<String>,
-        command: Option<String>,
-    },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
-pub struct TmuxInstallFailedInfo {
-    pub line: String,
-    pub command: String,
-}
 /// Received from the pty when a command has finished executing.
 #[derive(Debug, Deserialize, Default, Serialize, PartialEq, Eq)]
 pub struct CommandFinishedValue {
@@ -680,26 +478,6 @@ fn parse_float_from_string(s: String) -> Option<OrderedFloat<f64>> {
     s.parse::<f64>().map(|f| f.into()).ok()
 }
 
-/// Received from the pty when Warp's SSH wrapper is executed, prior to
-/// bootstrapping the SSH session.
-#[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize, Clone)]
-pub struct PreInteractiveSSHSessionValue {
-    #[serde(default)]
-    pub session_id: HookSessionId,
-}
-
-/// Received from the pty after establishing an SSH connection, prior to
-/// bootstrapping the session.
-#[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize, Clone)]
-pub struct SSHValue {
-    pub socket_path: PathBuf,
-    pub remote_shell: String,
-    #[serde(default)]
-    pub session_id: HookSessionId,
-    #[serde(default)]
-    pub remote_session_id: HookSessionId,
-}
-
 /// Received from the pty after the shell session has been initialized, marking
 /// the shell ready to execute the bootstrap script.
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -707,9 +485,6 @@ pub struct InitShellValue {
     pub session_id: SessionId,
 
     pub shell: String,
-
-    #[serde(default)]
-    pub is_subshell: bool,
 
     #[serde(deserialize_with = "trim_null_byte_deserializer", default)]
     pub user: String,
@@ -719,34 +494,6 @@ pub struct InitShellValue {
 
     #[serde(deserialize_with = "empty_string_is_none", default)]
     pub wsl_name: Option<String>,
-}
-
-/// Emitted as part of the new ssh session bootstrapping process.
-#[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct InitSshValue {
-    pub shell: String,
-    pub uname: Option<String>,
-    #[serde(default)]
-    pub session_id: HookSessionId,
-}
-
-/// Emitted as part of the tmux bootstrapping process.
-#[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct InitSubshellValue {
-    pub shell: String,
-    pub uname: Option<String>,
-    #[serde(default)]
-    pub session_id: HookSessionId,
-}
-
-/// Emitted by a snippet included in the user's RC file, which signals a new session is being
-/// created; if the session is for a subshell, this triggers Warp's bootstrap process.
-/// Otherwise, it's ignored.
-#[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct SourcedRcFileForWarpValue {
-    pub shell: String,
-    pub uname: Option<String>,
-    pub tmux: Option<bool>,
 }
 
 /// Received from the pty via a shell line editor hook, whether readline (bash),
@@ -777,13 +524,6 @@ pub struct FinishUpdateValue {
     pub update_id: String,
     #[serde(default)]
     pub session_id: HookSessionId,
-}
-
-/// Received from the pty right before the remote shell exits (via `exit`,
-/// `logout`, Ctrl-D on an empty prompt, etc.).
-#[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct ExitShellValue {
-    pub session_id: SessionId,
 }
 
 /// Custom serde deserializer that trims trailing null bytes.

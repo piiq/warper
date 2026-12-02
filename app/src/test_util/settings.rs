@@ -10,13 +10,12 @@ pub fn initialize_settings_for_tests(app: &mut App) {
             AppEditorSettings, BlockVisibilitySettings, CLIAgentSettings, ChangelogSettings,
             DebugSettings, EmacsBindingsSettings, FontSettings, GPUSettings, InputModeSettings,
             InputSettings, NativePreferenceSettings, PaneSettings, SameLinePromptBlockSettings,
-            ScrollSettings, SelectionSettings, SshSettings, ThemeSettings, VimBannerSettings,
+            ScrollSettings, SelectionSettings, ThemeSettings, VimBannerSettings,
         },
         terminal::{
             general_settings::GeneralSettings, keys_settings::KeysSettings,
             ligature_settings::LigatureSettings, safe_mode_settings::SafeModeSettings,
-            session_settings::SessionSettings, settings::TerminalSettings,
-            warpify::settings::WarpifySettings, BlockListSettings,
+            session_settings::SessionSettings, settings::TerminalSettings, BlockListSettings,
         },
         undo_close::UndoCloseSettings,
         user_config::WarpConfig,
@@ -64,11 +63,7 @@ pub fn initialize_settings_for_tests(app: &mut App) {
     SameLinePromptBlockSettings::register(app);
     ScrollSettings::register(app);
     SelectionSettings::register(app);
-    app.update(|ctx| {
-        WarpifySettings::register(ctx);
-    });
     SessionSettings::register(app);
-    SshSettings::register(app);
     TabSettings::register(app);
     TerminalSettings::register(app);
     PaneSettings::register(app);

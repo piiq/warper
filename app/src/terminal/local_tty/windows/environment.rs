@@ -2,7 +2,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::{collections::BTreeMap, ffi::OsString};
 
 use crate::terminal::cli_agent_sessions::event::current_protocol_version;
-use crate::terminal::local_tty::shell::{extra_path_entries, ssh_socket_dir};
+use crate::terminal::local_tty::shell::extra_path_entries;
 use itertools::Itertools;
 use warp_core::channel::ChannelState;
 use warp_core::features::FeatureFlag;
@@ -19,11 +19,8 @@ use crate::terminal::local_tty::{shell::ShellStarter, PtyOptions};
 
 const HONOR_PS1_NAME: &str = "WARP_HONOR_PS1";
 const INITIAL_WORKING_DIR_NAME: &str = "WARP_INITIAL_WORKING_DIR";
-const USE_SSH_WRAPPER_NAME: &str = "WARP_USE_SSH_WRAPPER";
 const SHELL_DEBUG_MODE_NAME: &str = "WARP_SHELL_DEBUG_MODE";
 const TERM_PROGRAM_NAME: &str = "TERM_PROGRAM";
-const IS_LOCAL_SESSION_NAME: &str = "WARP_IS_LOCAL_SHELL_SESSION";
-const SSH_SOCKET_DIR: &str = "SSH_SOCKET_DIR";
 const PATH_APPEND_NAME: &str = "WARP_PATH_APPEND";
 const WSLENV: &str = "WSLENV";
 const HISTIGNORE: &str = "HISTIGNORE";
@@ -69,13 +66,7 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
             },
         );
     }
-    env.insert(
-        map_key(USE_SSH_WRAPPER_NAME.into()),
-        EnvEntry {
-            preferred_key: USE_SSH_WRAPPER_NAME.into(),
-            value: (options.enable_ssh_wrapper as usize).to_string().into(),
-        },
-    );
+
     env.insert(
         map_key(SHELL_DEBUG_MODE_NAME.into()),
         EnvEntry {
@@ -89,14 +80,6 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
         EnvEntry {
             preferred_key: TERM_PROGRAM_NAME.into(),
             value: "WarpTerminal".into(),
-        },
-    );
-
-    env.insert(
-        map_key(IS_LOCAL_SESSION_NAME.into()),
-        EnvEntry {
-            preferred_key: IS_LOCAL_SESSION_NAME.into(),
-            value: "1".into(),
         },
     );
 
@@ -118,15 +101,6 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
             },
         );
     }
-
-    let ssh_socket_dir = ssh_socket_dir();
-    env.insert(
-        map_key(SSH_SOCKET_DIR.into()),
-        EnvEntry {
-            preferred_key: SSH_SOCKET_DIR.into(),
-            value: ssh_socket_dir.into(),
-        },
-    );
 
     // Set WARP_PATH_APPEND with additional PATH entries to append
     let path_append = extra_path_entries()
@@ -157,8 +131,8 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
             // for more on how WSLENV should be formatted.
             // TODO(CORE-3107): Hook this up to a new setting "Working directory for new sessions" setting for WSL.
             let mut wslenv = format!(
-                "{HONOR_PS1_NAME}/u:{USE_SSH_WRAPPER_NAME}/u:{SHELL_DEBUG_MODE_NAME}/u:\
-                {TERM_PROGRAM_NAME}/u:{IS_LOCAL_SESSION_NAME}/u:{SSH_SOCKET_DIR}/u"
+                "{HONOR_PS1_NAME}/u:{SHELL_DEBUG_MODE_NAME}/u:\
+                {TERM_PROGRAM_NAME}/u"
             );
             if options.start_dir.is_some() {
                 wslenv.push(':');

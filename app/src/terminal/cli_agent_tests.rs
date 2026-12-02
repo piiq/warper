@@ -54,6 +54,72 @@ fn test_detect_known_agents() {
 }
 
 #[test]
+fn detects_agents_by_executable_path() {
+    App::test((), |mut app| async move {
+        app.update(|ctx| {
+            for command in [
+                "/usr/local/bin/claude --model opus",
+                "./tools/claude",
+                "EXAMPLE=1 /usr/local/bin/claude",
+                "\"/Applications/CLI Tools/claude\" --help",
+            ] {
+                assert_eq!(
+                    CLIAgent::detect(command, Some(EscapeChar::Backslash), None, ctx),
+                    Some(CLIAgent::Claude),
+                    "{command}",
+                );
+            }
+            let map = aliases(&[("c", "/usr/local/bin/claude --model opus")]);
+            assert_eq!(
+                CLIAgent::detect("c --help", Some(EscapeChar::Backslash), Some(&map), ctx),
+                Some(CLIAgent::Claude),
+            );
+        });
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn detects_windows_agent_executable_paths() {
+    App::test((), |mut app| async move {
+        app.update(|ctx| {
+            for command in [
+                r"C:\Tools\claude.exe",
+                r".\tools\claude.cmd",
+                r"C:\Tools\claude.ps1",
+            ] {
+                assert_eq!(
+                    CLIAgent::detect(command, Some(EscapeChar::Backtick), None, ctx),
+                    Some(CLIAgent::Claude),
+                    "{command}",
+                );
+            }
+        });
+    });
+}
+
+#[test]
+fn executable_paths_do_not_match_agent_arguments_or_prefixes() {
+    App::test((), |mut app| async move {
+        app.update(|ctx| {
+            for command in [
+                "/usr/bin/ssh example /usr/local/bin/claude",
+                "/usr/bin/zsh",
+                "/usr/bin/docker exec example claude",
+                "/usr/local/bin/claude_wrapper",
+                "/tmp/claude/another-program",
+            ] {
+                assert_eq!(
+                    CLIAgent::detect(command, Some(EscapeChar::Backslash), None, ctx),
+                    None,
+                    "{command}",
+                );
+            }
+        });
+    });
+}
+
+#[test]
 fn test_detect_with_arguments() {
     App::test((), |mut app| async move {
         app.update(|ctx| {

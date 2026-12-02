@@ -65,7 +65,6 @@ pub struct HiddenPane {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HiddenPaneReason {
     FromMove,
-    FromJob,
     TemporaryReplacement(PaneId),
 
     // Pane was closed. We keep it around temporarily in case
@@ -78,12 +77,6 @@ impl HiddenPane {
         Self {
             pane_id,
             reason: HiddenPaneReason::FromMove,
-        }
-    }
-    pub fn from_job(pane_id: PaneId) -> Self {
-        Self {
-            pane_id,
-            reason: HiddenPaneReason::FromJob,
         }
     }
     pub fn from_temporary_replacement(pane_id: PaneId, replacement_pane_id: PaneId) -> Self {
@@ -274,32 +267,6 @@ impl PaneData {
     pub fn clear_hidden_panes_from_move(&mut self) {
         self.hidden_panes
             .retain(|pane| pane.reason != HiddenPaneReason::FromMove);
-    }
-
-    pub fn hide_pane_for_job(&mut self, id: PaneId) {
-        self.hidden_panes.push(HiddenPane::from_job(id));
-    }
-
-    pub fn show_pane_for_job(&mut self, id: PaneId) {
-        if let Some(pos) = self
-            .hidden_panes
-            .iter()
-            .position(|pane| pane.pane_id == id && pane.reason == HiddenPaneReason::FromJob)
-        {
-            self.hidden_panes.remove(pos);
-        } else {
-            log::error!("Attempted to show pane for the job but couldn't find it.")
-        }
-    }
-
-    pub fn toggle_pane_visibility_for_job(&mut self, id: PaneId) -> bool {
-        if pane_hidden_for_job(&self.hidden_panes, &id) {
-            self.show_pane_for_job(id);
-            true
-        } else {
-            self.hide_pane_for_job(id);
-            false
-        }
     }
 
     pub fn hide_closed_pane(&mut self, id: PaneId) {
@@ -557,8 +524,7 @@ impl PaneNode {
     fn has_visible_children(&self, hidden_panes: &[HiddenPane]) -> bool {
         match self {
             PaneNode::Leaf(pane_id) => {
-                !pane_hidden_for_job(hidden_panes, pane_id)
-                    && !pane_hidden_for_undo(hidden_panes, pane_id)
+                !pane_hidden_for_undo(hidden_panes, pane_id)
                     && !pane_hidden_for_move(hidden_panes, pane_id)
             }
             PaneNode::Branch(branch) => branch.has_visible_children(hidden_panes),
@@ -1193,12 +1159,6 @@ impl PaneBranch {
             .iter()
             .any(|(_, node)| node.has_children_hidden_for_move(hidden_panes))
     }
-}
-
-fn pane_hidden_for_job(hidden_panes: &[HiddenPane], id: &PaneId) -> bool {
-    hidden_panes
-        .iter()
-        .any(|pane| pane.reason == HiddenPaneReason::FromJob && pane.pane_id == *id)
 }
 
 fn pane_hidden_for_move(hidden_panes: &[HiddenPane], id: &PaneId) -> bool {

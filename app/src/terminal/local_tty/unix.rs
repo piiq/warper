@@ -1,8 +1,6 @@
 //! TTY related functionality.
 use crate::terminal::cli_agent_sessions::event::current_protocol_version;
-use crate::terminal::local_tty::shell::{
-    extra_path_entries, ssh_socket_dir, DirectShellStarter, ShellStarter,
-};
+use crate::terminal::local_tty::shell::{extra_path_entries, DirectShellStarter, ShellStarter};
 use crate::terminal::shell::ShellType;
 use warp_core::features::FeatureFlag;
 
@@ -134,7 +132,6 @@ pub(super) fn spawn(options: PtyOptions) -> Result<PtySpawnInfo> {
         shell_starter,
         start_dir,
         env_vars,
-        enable_ssh_wrapper,
         shell_debug_mode,
         honor_ps1,
         close_fds,
@@ -153,7 +150,6 @@ pub(super) fn spawn(options: PtyOptions) -> Result<PtySpawnInfo> {
         window_id,
         env_vars,
         start_dir,
-        enable_ssh_wrapper,
         shell_debug_mode,
         honor_ps1,
     );
@@ -171,7 +167,6 @@ fn build_host_shell_command(
     window_id: Option<usize>,
     env_vars: HashMap<OsString, OsString>,
     start_dir: Option<PathBuf>,
-    enable_ssh_wrapper: bool,
     shell_debug_mode: bool,
     honor_ps1: bool,
 ) -> Command {
@@ -239,26 +234,7 @@ fn build_host_shell_command(
         builder.env("WINDOWID", format!("{window_id}"));
     }
 
-    // Set whether or not we should utilize the SSH wrapper in this shell.
-    if enable_ssh_wrapper {
-        builder.env("WARP_USE_SSH_WRAPPER", "1");
-    } else {
-        builder.env("WARP_USE_SSH_WRAPPER", "0");
-    }
-
-    // For integration tests, put SSH control master sockets under the actual
-    // home directory, as the length of the path to sockets placed in the
-    // integration test home directory can exceed length limits.
-    // See: https://stackoverflow.com/questions/35970686
-    builder.env("SSH_SOCKET_DIR", ssh_socket_dir());
-
-    // We currently don't support bootstrapping recursive SSH sessions so we will only run the SSH
-    // logic if this flag is set.
-    builder.env("WARP_IS_LOCAL_SHELL_SESSION", "1");
-
-    // Only advertise the protocol version when the HOA notifications feature is enabled.
-    // Without it, Warp can't render structured CLI agent notifications,
-    // so the plugin should fall back to legacy notifications.
+    // Advertise the local CLI-agent notification protocol when its receiver is enabled.
     if FeatureFlag::HOANotifications.is_enabled() {
         builder.env(
             "WARP_CLI_AGENT_PROTOCOL_VERSION",

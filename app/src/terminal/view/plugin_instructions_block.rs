@@ -28,7 +28,6 @@ use crate::workspace::{ToastStack, WorkspaceAction};
 
 pub(crate) struct PluginInstructionsBlock {
     instructions: &'static PluginInstructions,
-    is_remote_session: bool,
     close_button: ViewHandle<ActionButton>,
     step_code_handles: Vec<CodeSnippetButtonHandles>,
     should_hide: bool,
@@ -42,7 +41,6 @@ impl PluginInstructionsBlock {
         instructions: &'static PluginInstructions,
         agent: CLIAgent,
         custom_command_prefix: Option<String>,
-        is_remote_session: bool,
         ctx: &mut ViewContext<Self>,
     ) -> Self {
         let total_steps = instructions.steps.len();
@@ -76,7 +74,6 @@ impl PluginInstructionsBlock {
 
         Self {
             instructions,
-            is_remote_session,
             close_button,
             step_code_handles,
             should_hide: false,
@@ -192,18 +189,13 @@ impl View for PluginInstructionsBlock {
         .with_color(theme.main_text_color(theme.background()).into_solid())
         .finish();
 
-        let subtitle_text = if self.is_remote_session {
-            format!(
-                "{} Be sure to run these commands on your remote machine.",
-                self.instructions.subtitle
-            )
-        } else {
-            self.instructions.subtitle.to_owned()
-        };
-
-        let subtitle = Text::new(subtitle_text, appearance.ui_font_family(), 14.)
-            .with_color(theme.nonactive_ui_text_color().into_solid())
-            .finish();
+        let subtitle = Text::new(
+            self.instructions.subtitle.to_owned(),
+            appearance.ui_font_family(),
+            14.,
+        )
+        .with_color(theme.nonactive_ui_text_color().into_solid())
+        .finish();
 
         let mut content = Flex::column()
             .with_spacing(16.)

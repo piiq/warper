@@ -241,8 +241,7 @@ fn test_update_padding_block_heights() {
         let current_block_height = block_list.block_heights().summary().height;
 
         let spacing = app.read(|ctx| TerminalSpacing::compact(DEFAULT_UI_LINE_HEIGHT_RATIO, ctx));
-        block_list
-            .update_blockheight_items(spacing.block_padding, spacing.subshell_separator_height);
+        block_list.update_blockheight_items(spacing.block_padding);
 
         let new_block_height = block_list.block_heights().summary().height;
         assert!(!approx_eq!(Lines, current_block_height, new_block_height));

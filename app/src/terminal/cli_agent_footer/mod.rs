@@ -67,15 +67,6 @@ enum PluginChipKind {
     Update,
 }
 
-/// Builds a composite key for per-agent, per-host plugin chip dismissal.
-/// Returns `"<agent_prefix>"` for local sessions or `"<agent_prefix>@<host>"` for remote.
-fn plugin_chip_key(agent_prefix: &str, remote_host: &Option<String>) -> String {
-    match remote_host {
-        Some(host) => format!("{agent_prefix}@{host}"),
-        None => agent_prefix.to_owned(),
-    }
-}
-
 /// Controls shared by the CLI-agent composer and running-command toolbar.
 pub struct AgentInputFooter {
     terminal_view_id: EntityId,
@@ -400,7 +391,7 @@ impl AgentInputFooter {
 
             let manager = plugin_manager_for(session.agent)?;
             let min_version = manager.minimum_plugin_version();
-            let chip_key = plugin_chip_key(session.agent.command_prefix(), &session.remote_host);
+            let chip_key = session.agent.command_prefix();
 
             // If the plugin is connected (listener present) and this agent supports
             // version-based updates, check the reported version.
@@ -414,8 +405,7 @@ impl AgentInputFooter {
                     return None;
                 }
                 // Check update chip dismissal.
-                let dismissed_version =
-                    cli_settings.plugin_update_chip_dismissed_version(&chip_key);
+                let dismissed_version = cli_settings.plugin_update_chip_dismissed_version(chip_key);
                 if !dismissed_version.is_empty()
                     && compare_versions(dismissed_version, min_version).is_ge()
                 {
@@ -430,19 +420,14 @@ impl AgentInputFooter {
                 return None;
             }
 
-            let install_chip_dismissed = cli_settings.is_plugin_install_chip_dismissed(&chip_key);
-
-            // For remote sessions, we can't check the filesystem.
-            if session.is_remote() {
-                return (!install_chip_dismissed).then_some(PluginChipKind::Install);
-            }
+            let install_chip_dismissed = cli_settings.is_plugin_install_chip_dismissed(chip_key);
 
             if manager.is_installed() {
                 // Installed but no listener yet. Check the on-disk version as a fallback
                 // — the plugin may be too old to send structured events.
                 if manager.needs_update() {
                     let dismissed_version =
-                        cli_settings.plugin_update_chip_dismissed_version(&chip_key);
+                        cli_settings.plugin_update_chip_dismissed_version(chip_key);
                     if !dismissed_version.is_empty()
                         && compare_versions(dismissed_version, min_version).is_ge()
                     {
@@ -477,21 +462,15 @@ impl AgentInputFooter {
                 return true;
             }
         }
-        if session.is_remote() {
-            return true;
-        }
-        sessions_model.has_plugin_auto_failed(session.agent, &session.remote_host)
+        sessions_model.has_plugin_auto_failed(session.agent)
     }
 
     /// Records that the auto plugin operation could not start, shows an error toast,
     /// and re-renders so the chip switches to manual-instructions mode.
     fn record_plugin_auto_failure_and_notify(&mut self, ctx: &mut ViewContext<Self>) {
         if let Some(agent) = self.cli_agent(ctx) {
-            let remote_host = CLIAgentSessionsModel::as_ref(ctx)
-                .session(self.terminal_view_id)
-                .and_then(|s| s.remote_host.clone());
             CLIAgentSessionsModel::handle(ctx).update(ctx, |model, _| {
-                model.record_plugin_auto_failure(agent, remote_host);
+                model.record_plugin_auto_failure(agent);
             });
         }
         let window_id = ctx.window_id();
@@ -603,11 +582,8 @@ impl AgentInputFooter {
                     let toast = match result {
                         Ok(()) => DismissibleToast::success(success_toast.clone()),
                         Err((err, log_path)) => {
-                            let remote_host = CLIAgentSessionsModel::as_ref(ctx)
-                                .session(me.terminal_view_id)
-                                .and_then(|s| s.remote_host.clone());
                             CLIAgentSessionsModel::handle(ctx).update(ctx, |model, _| {
-                                model.record_plugin_auto_failure(agent, remote_host);
+                                model.record_plugin_auto_failure(agent);
                             });
                             log::error!(
                                 "Failed plugin operation for {agent:?}: {err}\n{log}",
@@ -906,18 +882,17 @@ impl TypedActionView for AgentInputFooter {
                     .session(self.terminal_view_id)
                     .cloned();
                 if let Some(session) = session {
-                    let chip_key =
-                        plugin_chip_key(session.agent.command_prefix(), &session.remote_host);
+                    let chip_key = session.agent.command_prefix();
                     if is_update {
                         if let Some(manager) = plugin_manager_for(session.agent) {
                             let version = manager.minimum_plugin_version().to_owned();
                             CLIAgentSettings::handle(ctx).update(ctx, |settings, ctx| {
-                                settings.dismiss_plugin_update_chip(&chip_key, version, ctx);
+                                settings.dismiss_plugin_update_chip(chip_key, version, ctx);
                             });
                         }
                     } else {
                         CLIAgentSettings::handle(ctx).update(ctx, |settings, ctx| {
-                            settings.dismiss_plugin_install_chip(&chip_key, ctx);
+                            settings.dismiss_plugin_install_chip(chip_key, ctx);
                         });
                     }
                 }

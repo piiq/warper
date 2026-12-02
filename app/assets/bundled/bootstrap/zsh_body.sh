@@ -91,39 +91,6 @@ if [[ -z $WARP_BOOTSTRAPPED ]]; then
       fi
   }
 
-  # Emit the ExitShell hook right before the remote shell exits.
-  #
-  # Only relevant for remote SSH shells. WARP_IS_SSH is exported to "1"
-  # by `warp_ssh_helper` on the remote side of a Warp-managed SSH session
-  # and is unset everywhere else (local shells, subshells, docker
-  # sandboxes, etc.).
-  #
-  # Installed after warp_send_json_message is defined so the handler is
-  # callable the moment the hook is registered.
-  if [[ "$WARP_IS_SSH" == "1" ]]; then
-      __warp_emit_exit_shell() {
-          if [[ -n "$WARP_SESSION_ID" ]]; then
-              warp_send_json_message \
-                  "{\"hook\": \"ExitShell\", \"value\": {\"session_id\": $WARP_SESSION_ID}}"
-          fi
-      }
-      # zshexit_functions is zsh's idiomatic exit-hook mechanism. We prefer
-      # it over `trap ... EXIT` for a few reasons:
-      #   1. It is additive: appending to the array composes with the
-      #      existing `trap __warp_generator_pid_file_cleanup EXIT` above.
-      #      Using `trap ... EXIT` here would replace that handler (zsh, like
-      #      bash, only allows one trap per signal) and we would have to
-      #      manually re-invoke the generator cleanup.
-      #   2. It runs in the main shell's context, unlike `trap ... EXIT`
-      #      which can execute in a subshell under some zsh versions --
-      #      problematic here because we need to write to the parent shell's
-      #      controlling PTY to emit the ExitShell hook.
-      #   3. It also fires on SIGHUP-triggered exits, so a single
-      #      registration covers both normal exit (exit, logout, Ctrl-D) and
-      #      connection-drop cases.
-      zshexit_functions+=(__warp_emit_exit_shell)
-  fi
-
   warp_maybe_send_reset_grid_osc() {
       if [ "$WARP_USING_WINDOWS_CON_PTY" = true ]; then
           printf $OSC_RESET_GRID
@@ -545,7 +512,6 @@ if [[ -z $WARP_BOOTSTRAPPED ]]; then
   }
 
   ZSH_THEME_TERM_TITLE_IDLE="%~"
-  ZSH_THEME_TERM_TAB_TITLE_IDLE_REMOTE="%m:%~"
 
   # Runs before showing the prompt
   function warp_set_title_idle_on_precmd {
@@ -553,11 +519,7 @@ if [[ -z $WARP_BOOTSTRAPPED ]]; then
     # set the WARP_DISABLE_AUTO_TITLE flag.
     [[ "${WARP_DISABLE_AUTO_TITLE:-}" != true ]] || return
 
-    if [[ $WARP_IS_LOCAL_SHELL_SESSION == "1" ]]; then
-      warp_title "$ZSH_THEME_TERM_TITLE_IDLE"
-    else
-      warp_title "$ZSH_THEME_TERM_TAB_TITLE_IDLE_REMOTE"
-    fi
+    warp_title "$ZSH_THEME_TERM_TITLE_IDLE"
 
   }
 
@@ -817,180 +779,11 @@ if [[ -z $WARP_BOOTSTRAPPED ]]; then
   # so we can reference this when we register it with a bindkey.
   zle -N warp_change_prompt_modes_to_warp_prompt
 
-  # The SSH logic only applies to local sessions, because we don't yet have support for bootstrapping
-  # recursive SSH sessions.
-  if [[ $WARP_IS_LOCAL_SHELL_SESSION == "1" ]]; then
-      # This helper function determines whether the user's ssh arguments imply
-      # creation of a non-interactive session or otherwise would conflict with
-      # our SSH wrapper.  Returns 0 for an interactive session; >0 otherwise.
-      function is_interactive_ssh_session() {
-          ARGS=()    # this array holds any positional arguments
-          while [ $# -gt 0 ]; do
-              # Initialize this to 1 before each call, as per getopts documentation.
-              OPTIND=1
-              # Parse through all ssh options, as defined in the ssh man pages.
-              while getopts :1246AaCfgKkMNnqsTtVvXxYyb:c:D:e:F:i:L:l:m:O:o:p:R:S:W:w: OPTION; do
-                  case $OPTION in
-                      # -T disables pty allocation (aka a non-interactive session)
-                      T) return 1;;
-                      # -W implies -T
-                      W) return 1;;
-                      # The user provided an invalid option; kick it to real ssh.
-                      \?) return 1;;
-                      # The user omitted a required argument; kick it to real ssh.
-                      :) return 1;;
-                  esac
-              done
-              [ $? -eq 0 ] || return 2       # getopts failed
-              [ $OPTIND -gt $# ] && break    # we reached the end of the parameters
-
-              shift "$((OPTIND - 1))"  # skip all options processed so far
-              ARGS+=($1)               # save first non-option argument (a.k.a. positional argument)
-              shift                    # remove saved arg
-          done
-
-          # If there is more than one positional argument, the user is attempting to
-          # run a command, not start an interactive session.  If there is less than
-          # one positional argument, the user should be shown the usage text.
-          if [[ ${#ARGS[@]} -ne 1 ]]; then
-              return 1
-          fi
-      }
-
-      function warp_ssh_helper() {
-          local remote_session_id=$(command -p od -An -N8 -tu8 /dev/urandom 2>/dev/null | command -p tr -d ' \n')
-          if [[ -z "$remote_session_id" || "$remote_session_id" == "0" ]]; then
-              # If we cannot generate a non-zero random token, run plain SSH instead.
-              command ssh "${@:1}"
-              return
-          fi
-
-          # If the user's SSH config sets a RemoteCommand for this destination,
-          # OpenSSH refuses to also run our bootstrap as a command-line remote
-          # command. Warpification is structurally impossible there, so fall
-          # back to plain SSH. `ssh -G` prints `remotecommand none` when unset.
-          local user_remote_command=$(command ssh -G "${@:1}" 2>/dev/null | command -p sed -n 's/^remotecommand //p')
-          if [[ -n "$user_remote_command" && "$user_remote_command" != "none" ]]; then
-              command ssh "${@:1}"
-              return
-          fi
-
-          # Hex-encode the ZSH environment script we use to bootstrap remote zsh b/c it contains control characters
-          # We decode on the SSH server using xxd if its available, otherwise fall back to a for-loop over each byte
-          # and use printf to convert back to plaintext
-          local zsh_env_script=$(printf '%s' 'unsetopt ZLE; unset RCS; unset GLOBAL_RCS; WARP_SESSION_ID='$remote_session_id'; WARP_USING_WINDOWS_CON_PTY=@@USING_CON_PTY_BOOLEAN@@; _hostname=$(command -pv hostname >/dev/null 2>&1 && command -p hostname 2>/dev/null || command -p uname -n); _user=$(command -pv whoami >/dev/null 2>&1 && command -p whoami 2>/dev/null || echo $USER); _msg=$(printf "{\"hook\": \"InitShell\", \"value\": {\"session_id\": $WARP_SESSION_ID, \"shell\": \"zsh\", \"user\": \"%s\", \"hostname\": \"%s\"}}" "$_user" "$_hostname" | command -p od -An -v -tx1 | command -p tr -d '"'"' \n'"'"'); printf '"'"'\e]9278;d;%s\x07'"'"' $_msg; unset _hostname _user _msg' | command -p od -An -v -tx1 | command -p tr -d ' \n')
-
-          # Keep remote commands up-to-date with shell.rs & bash.sh.
-          # Note that in this command, we're passing a string to the remote shell. Any variable expansions need to be
-          # escaped with "''" to avoid the local shell from expanding them before they're passed to the remote shell.
-          # We check the SHELL env var and use shell string manipulation to get the contents after the last slash to
-          # determine what shell is the login shell on the remote machine.  We perform a preliminary check to see if
-          # the remote shell is the Bourne shell to avoid asking it to parse later lines that use syntax it doesn't
-          # support.
-          command ssh -o ControlMaster=yes -o ControlPath=$SSH_SOCKET_DIR/$WARP_SESSION_ID \
-          -t "${@:1}" \
-"
-export TERM_PROGRAM='WarpTerminal'
-# Mark the remote side of a Warp-managed SSH session so the bootstrap
-# body can distinguish it from local shells.
-export WARP_IS_SSH='1'
-test -n '$WARP_CLIENT_VERSION' && export WARP_CLIENT_VERSION='$WARP_CLIENT_VERSION'
-# Only forward the protocol version if it was set locally (i.e. the HOANotifications feature flag is on).
-test -n '$WARP_CLI_AGENT_PROTOCOL_VERSION' && export WARP_CLI_AGENT_PROTOCOL_VERSION='$WARP_CLI_AGENT_PROTOCOL_VERSION'
-hook="'$(printf "{\"hook\": \"SSH\", \"value\": {\"socket_path\": \"'$SSH_SOCKET_DIR/$WARP_SESSION_ID'\", \"remote_shell\": \"%s\", \"session_id\": '"$WARP_SESSION_ID"', \"remote_session_id\": '"$remote_session_id"'}}" "${SHELL##*/}" | command -p od -An -v -tx1 | command -p tr -d " \n")'"
-printf '$OSC_START$DCS_JSON_MARKER$OSC_PARAM_SEPARATOR%s$OSC_END' "'$hook'"
-
-if test "'"${SHELL##*/}" != "bash" -a "${SHELL##*/}" != "zsh"'"; then
-  # Emulate the SSHD logic to print the MotD. Because the Warp SSH wrapper passes
-  # a command to run, SSHD does a quiet login, updating utmp and other login
-  # state, but not printing the MotD. For bash and zsh, this is instead handled
-  # by our bootstrap script.
-  if test ! -e "'$HOME/.hushlogin'"; then
-    # This uses an if-else chain instead of a for-loop to avoid expansion issues on older shells.
-    if test -r /etc/motd; then
-      command -p cat /etc/motd
-    elif test -r /run/motd; then
-      command -p cat /run/motd
-    elif test -r /run/motd.dynamic; then
-      command -p cat /run/motd.dynamic
-    elif test -r /usr/lib/motd; then
-      command -p cat /usr/lib/motd
-    elif test -r /usr/lib/motd.dynamic; then
-      command -p cat /usr/lib/motd.dynamic
-    fi
-  fi
-  # Likewise, emulate a login shell by sourcing /etc/profile
-  if test -r /etc/profile; then
-    . /etc/profile
-  fi
-  exec "'$SHELL'"
-fi
-
-case "'${SHELL##*/}'" in
-  bash)
-    exec -a bash bash --rcfile <(echo '"'
-      command -p stty raw
-      HISTCONTROL=ignorespace
-      HISTIGNORE=" *"
-      WARP_SESSION_ID='$remote_session_id'
-      WARP_HONOR_PS1="'$WARP_HONOR_PS1'"
-      _hostname=$(command -pv hostname >/dev/null 2>&1 && command -p hostname 2>/dev/null || command -p uname -n)
-      _user=$(command -pv whoami >/dev/null 2>&1 && command -p whoami 2>/dev/null || echo $USER)
-      _msg=$(printf "{\"hook\": \"InitShell\", \"value\": {\"session_id\": $WARP_SESSION_ID, \"shell\": \"bash\", \"user\": \"%s\", \"hostname\": \"%s\"}}" "$_user" "$_hostname" | command -p od -An -v -tx1 | command -p tr -d " \n")'"
-      WARP_USING_WINDOWS_CON_PTY=@@USING_CON_PTY_BOOLEAN@@
-      if [[ "'$OS'" == Windows_NT ]]; then WARP_IN_MSYS2=true; else WARP_IN_MSYS2=false; fi
-      printf '\''"'\e]9278;d;%s\x07'"'\'' \""'$_msg'"\"'
-      unset _hostname _user _msg
-    )
-      ;;
-  zsh) WARP_TMP_DIR="'$(command -p mktemp -d warptmp.XXXXXX)'"
-    local ZSH_ENV_SCRIPT='$zsh_env_script'
-    local WARP_HONOR_PS1='$WARP_HONOR_PS1'
-    if [[ "'$?'" == 0 ]]; then
-      if command -pv xxd >/dev/null 2>&1; then
-        echo "'$ZSH_ENV_SCRIPT'" | command -p xxd -p -r > "'$WARP_TMP_DIR'"/.zshenv
-      else
-        for i in {0..\$((\${#ZSH_ENV_SCRIPT} - 1))..2}; do
-          builtin printf "'"\x${ZSH_ENV_SCRIPT:$i:2}"'"
-        done > "'$WARP_TMP_DIR'"/.zshenv
-      fi
-    else
-      echo \"Failed to bootstrap warp. Continuing with a non-bootstrapped shell.\"
-    fi
-    TMPPREFIX="'$HOME/.zshtmp-'" WARP_SSH_RCFILES="'${ZDOTDIR:-$HOME}'" WARP_HONOR_PS1="'$WARP_HONOR_PS1'" ZDOTDIR="'$WARP_TMP_DIR'" exec -l zsh -g $TRACE_FLAG_IF_WARP_SHELL_DEBUG_MODE
-      ;;
-esac
-"
-      }
-
-      function ssh() {
-          if is_interactive_ssh_session "$@"; then
-              warp_send_json_message "{\"hook\": \"PreInteractiveSSHSession\", \"value\": {\"session_id\": $WARP_SESSION_ID}}"
-
-              # If the SSH wrapper is not enabled for this session, don't use it.
-              if [ "$WARP_USE_SSH_WRAPPER" = "1" ]; then
-                local TRACE_FLAG_IF_WARP_SHELL_DEBUG_MODE=""
-                if [[ "$WARP_SHELL_DEBUG_MODE" == "1" ]]; then
-                    TRACE_FLAG_IF_WARP_SHELL_DEBUG_MODE="-x"
-                fi
-                warp_ssh_helper "$@"
-              else
-                command ssh "$@"
-              fi
-          else
-             command ssh "$@"
-          fi
-      }
-  fi
-
   # Send a precmd message to the terminal to differentiate between the warp
   # bootstrap logic pasted into the PTY and the output of shell startup files.
   warp_precmd
 
-  # Before calling rcfiles, print the MotD if this is a login shell. Normally,
-  # login(1) or pam_motd(8) would do this. However, Warp does not use login(1)
-  # for local sessions and for remote sessions, SSHD thinks it is starting a
-  # non-interactive session, so it does not print PAM messages.
+  # Print the MotD for login shells before sourcing rcfiles because Warper starts shells without login(1).
   if [[ -o login && ! -e "$HOME/.hushlogin" ]]; then
     for motd_file in /etc/motd /run/motd /run/motd.dynamic /usr/lib/motd /usr/lib/motd.dynamic; do
       if [[ -r "$motd_file" ]]; then
@@ -1013,21 +806,6 @@ esac
   precmd_functions+=(warp_set_title_idle_on_precmd)
   preexec_functions+=(warp_set_title_active_on_preexec)
 
-  # Clean up after ourselves, restore ZDOTDIR, and remove the temporary directory in the ssh case.
-  # We need to do this before the rcfiles are sourced, since rcfiles can reference ZDOTDIR.
-  # In this case, we created a temp dir that starts with our template prefix and set the ZDOTDIR
-  # to that dir.
-  # Note that when called with a template, mktemp will work in the local directory, not the tmp filesystem.
-  TEMPLATE_PREFIX="warptmp."
-  if [[ -n $ZDOTDIR ]]; then
-      if [[ ${ZDOTDIR:0:${#TEMPLATE_PREFIX}} == $TEMPLATE_PREFIX ]]; then
-            command -p rm -r "$ZDOTDIR"
-
-            # Restore ZDOTDIR. Note that if it was originally unset, it'd be home instead of unset.
-            ZDOTDIR=$WARP_SSH_RCFILES
-      fi
-  fi
-
   # Load the EPOCHREALTIME variable from the zsh/datetime module so we can
   # accurately measure how long it takes to source the user's rcfiles.
   zmodload -F zsh/datetime +p:EPOCHREALTIME >/dev/null 2>&1
@@ -1039,29 +817,26 @@ esac
   # This reflects the bootstrap sequence in a login shell. We want to
   # Do other shell startup first so we can ensure Warp goes last.
 
-  # If this is a subshell, the user and system RC files have already been sourced.
-  if [[ -z $WARP_IS_SUBSHELL ]]; then
-      if [[ -e ${ZDOTDIR:-$HOME}/.zshenv ]]; then
-          source ${ZDOTDIR:-$HOME}/.zshenv;
-      fi
-      if [[ -e /etc/zprofile ]]; then
-          source /etc/zprofile;
-      fi
-      if [[ -e ${ZDOTDIR:-$HOME}/.zprofile ]]; then
-          source ${ZDOTDIR:-$HOME}/.zprofile;
-      fi
-      if [[ -e /etc/zshrc ]]; then
-          source /etc/zshrc;
-      fi
-      if [[ -e ${ZDOTDIR:-$HOME}/.zshrc ]]; then
-          source ${ZDOTDIR:-$HOME}/.zshrc;
-      fi
-      if [[ -e /etc/zlogin ]]; then
-          source /etc/zlogin;
-      fi
-      if [[ -e ${ZDOTDIR:-$HOME}/.zlogin ]]; then
-          source ${ZDOTDIR:-$HOME}/.zlogin;
-      fi
+  if [[ -e ${ZDOTDIR:-$HOME}/.zshenv ]]; then
+      source ${ZDOTDIR:-$HOME}/.zshenv;
+  fi
+  if [[ -e /etc/zprofile ]]; then
+      source /etc/zprofile;
+  fi
+  if [[ -e ${ZDOTDIR:-$HOME}/.zprofile ]]; then
+      source ${ZDOTDIR:-$HOME}/.zprofile;
+  fi
+  if [[ -e /etc/zshrc ]]; then
+      source /etc/zshrc;
+  fi
+  if [[ -e ${ZDOTDIR:-$HOME}/.zshrc ]]; then
+      source ${ZDOTDIR:-$HOME}/.zshrc;
+  fi
+  if [[ -e /etc/zlogin ]]; then
+      source /etc/zlogin;
+  fi
+  if [[ -e ${ZDOTDIR:-$HOME}/.zlogin ]]; then
+      source ${ZDOTDIR:-$HOME}/.zlogin;
   fi
 
   local rcfiles_end_time="$(LC_ALL="C"; echo $EPOCHREALTIME)"

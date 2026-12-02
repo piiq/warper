@@ -1,9 +1,5 @@
 pub mod commands;
 pub mod parser;
-use crate::terminal::event::ExecutedExecutorCommandEvent;
-use crate::util::parse_ascii_u32;
-use lazy_static::lazy_static;
-use regex::bytes::{Regex, RegexBuilder};
 
 pub enum ControlModeEvent {
     /// This event is sent when the control mode has started
@@ -36,32 +32,3 @@ pub fn format_input(pane: u32, input: &[u8]) -> String {
     }
     formatted
 }
-
-pub fn parse_generator_output(input: &[u8]) -> Option<ExecutedExecutorCommandEvent> {
-    lazy_static! {
-        static ref GENERATOR_OUTPUT_REGEX: Regex =
-            RegexBuilder::new(r"\^\^\^(.+?)\|\|\|(.*?)\|\|\|(\d+)\$\$\$")
-                .dot_matches_new_line(true)
-                .unicode(false)
-                .build()
-                .unwrap();
-        /// tmux adds a carriage return to newlines that it prints, so remove that here.
-        static ref NEWLINE_REGEX: Regex = Regex::new(r"\r\n").expect("Invalid regex");
-    }
-
-    GENERATOR_OUTPUT_REGEX.captures(input).and_then(|caps| {
-        let command_id = std::str::from_utf8(&caps[1]).ok()?.to_string();
-        let output = NEWLINE_REGEX.replace_all(&caps[2], b"\n").to_vec();
-        let exit_code = parse_ascii_u32(&caps[3])? as usize;
-
-        Some(ExecutedExecutorCommandEvent {
-            command_id,
-            output,
-            exit_code,
-        })
-    })
-}
-
-#[cfg(test)]
-#[path = "mod_test.rs"]
-mod tests;

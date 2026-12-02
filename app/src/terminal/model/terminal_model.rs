@@ -2,8 +2,7 @@ use crate::persistence::SerializedBlockListItem;
 use crate::terminal::available_shells::AvailableShell;
 use crate::terminal::block_list_element::GridType;
 use crate::terminal::event::{
-    BootstrappedEvent, Event, ExecutedExecutorCommandEvent, InitSshEvent, InitSubshellEvent,
-    SourcedRcFileInSubshellEvent, SshLoginStatus, TerminalMode,
+    BootstrappedEvent, Event, ExecutedExecutorCommandEvent, TerminalMode,
 };
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::ansi;
@@ -14,17 +13,13 @@ use crate::terminal::model::completions::{
 use crate::terminal::model::escape_sequences::ModeProvider;
 use crate::terminal::model::index::VisibleRow;
 use crate::terminal::model::iterm_image::{ITermImage, ITermImageMetadata};
-use crate::terminal::ssh::util::{InteractiveSshCommand, SshLoginState};
 use crate::terminal::{block_filter::BlockFilterQuery, model::ansi::Handler};
-use crate::terminal::{color, ssh, BlockPadding, ShellHost, SizeUpdate};
+use crate::terminal::{color, BlockPadding, ShellHost, SizeUpdate};
 use crate::terminal::{ShellLaunchData, ShellLaunchState};
-use crate::util::AsciiDebug;
 
 pub use crate::terminal::history::HistoryEntry;
 
-use super::ansi::{
-    InputBufferValue, Mode, PendingHook, TmuxInstallFailedInfo, WarpificationUnavailableReason,
-};
+use super::ansi::{InputBufferValue, Mode, PendingHook};
 use super::block::{Block, BlockId, BlockMetadata, BlockSize};
 use super::blockgrid::BlockGrid;
 use super::grid::grid_handler::{
@@ -38,7 +33,7 @@ use super::kitty::{
 };
 use super::secrets::{RespectObfuscatedSecrets, SecretAndHandle};
 use super::selection::ScrollDelta;
-use super::session::{BootstrapSessionType, InBandCommandOutputReceiver, SessionId};
+use super::session::{InBandCommandOutputReceiver, SessionId};
 use super::tmux::commands::TmuxCommand;
 use super::{
     super::{AltScreen, BlockList},
@@ -46,9 +41,7 @@ use super::{
 };
 use super::{tmux, Secret, SecretHandle};
 use crate::terminal::model::ansi::{
-    ClearValue, CommandFinishedValue, ExitShellValue, InitShellValue, InitSshValue,
-    InitSubshellValue, PreInteractiveSSHSessionValue, PrecmdValue, PreexecValue, SSHValue,
-    SourcedRcFileForWarpValue,
+    ClearValue, CommandFinishedValue, InitShellValue, PrecmdValue, PreexecValue,
 };
 use crate::terminal::model::grid::IndexRegion;
 use crate::terminal::model::session::SessionInfo;
@@ -65,7 +58,6 @@ use std::collections::{HashMap, HashSet};
 use std::num::ParseIntError;
 use std::ops::{Range, RangeInclusive};
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::sync::Arc;
 use warp_core::features::FeatureFlag;
 use warp_core::semantic_selection::SemanticSelection;
@@ -74,7 +66,6 @@ use warp_terminal::model::{KeyboardModes, KeyboardModesApplyBehavior};
 use warpui::assets::asset_cache::Asset;
 use warpui::image_cache::ImageType;
 use warpui::r#async::executor::Background;
-use warpui::AppContext;
 
 /// Max size of the window title stack.
 const TITLE_STACK_MAX_DEPTH: usize = 4096;
@@ -335,90 +326,6 @@ enum IsReceivingHook {
     No,
 }
 
-/// Information needed to render a warpify "success" block upon successful subshell bootstrap.
-#[derive(Debug, Clone)]
-pub struct SubshellSuccessBlockInfo {
-    /// The ID of the newly bootstrapped subshell session.
-    ///
-    /// This ID is needed in order to associate the success block with the subshell session (and
-    /// include it in the subshell "context" UI, with the flag and block border).
-    pub subshell_session_id: SessionId,
-
-    /// The command which spawned the subshell.
-    pub spawning_command: String,
-
-    pub shell_type: ShellType,
-
-    pub session_type: BootstrapSessionType,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TmuxInstallationState {
-    /// This means tmux was installed by Warp in this session, successfully or unsuccessfully.
-    /// It also means we had root access and used a package manager to install tmux and all
-    /// dependencies.
-    InstalledByWarpRootInThisSession,
-    /// This means tmux was installed by Warp in this session, successfully or unsuccessfully.
-    InstalledByWarpInThisSession,
-    InstalledByWarpInPriorSession,
-    /// This means that warp did not install it locally. It was either installed by the user
-    /// or it was installed by warp in a prior session using the package manager.
-    InstalledByUser,
-    /// This means we never tried to install tmux in this session.
-    #[default]
-    NotInstalled,
-}
-
-impl FromStr for TmuxInstallationState {
-    type Err = anyhow::Error;
-
-    fn from_str(input: &str) -> Result<Self, Self::Err> {
-        match input {
-            "installed_by_warp_root_in_this_session" => {
-                Ok(TmuxInstallationState::InstalledByWarpRootInThisSession)
-            }
-            "installed_by_warp_in_this_session" => {
-                Ok(TmuxInstallationState::InstalledByWarpInThisSession)
-            }
-            "warp" | "installed_by_warp_in_prior_session" => {
-                Ok(TmuxInstallationState::InstalledByWarpInPriorSession)
-            }
-            "user" | "installed_by_user" => Ok(TmuxInstallationState::InstalledByUser),
-            "not_installed" => Ok(TmuxInstallationState::NotInstalled),
-            _ => Err(anyhow::anyhow!("Invalid TmuxInstallationState")),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WarpInitiatedTmuxControlMode {
-    pub tmux_installation: Option<TmuxInstallationState>,
-}
-
-impl WarpInitiatedTmuxControlMode {
-    pub fn new(tmux_installation: Option<TmuxInstallationState>) -> Self {
-        Self { tmux_installation }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TmuxControlModeContext {
-    UserInitiated,
-    WarpInitiatedForSsh(WarpInitiatedTmuxControlMode),
-}
-
-impl TmuxControlModeContext {
-    pub fn tmux_installation(&self) -> Option<TmuxInstallationState> {
-        match self {
-            TmuxControlModeContext::UserInitiated => None,
-            TmuxControlModeContext::WarpInitiatedForSsh(warp_initiated) => {
-                warp_initiated.tmux_installation
-            }
-        }
-    }
-}
-
 pub struct TerminalModel {
     /// For fullscreen programs like vim.
     alt_screen: AltScreen,
@@ -452,18 +359,7 @@ pub struct TerminalModel {
 
     pub(crate) event_proxy: ChannelEventListener,
 
-    /// The pending `SSHValue`, if any, of the active session. This is a temporary value that's
-    /// stored between when an SSH connection is initiated (the `SSH` hook executed on the local
-    /// machine) and when the remote shell sends the `InitShell` DCS.
-    pending_legacy_ssh_session: Option<SSHValue>,
-
-    /// This variable allows us to differentiate between warp-initiated and user-initiated invocations of
-    /// control mode. Whenever we attempt to warpify an ssh session, we track the context of when warp initiated
-    /// control mode, indicating that we expect the shell to enter control mode. We reset to None whenever
-    /// the active block finishes. If we enter control mode and option is None, then we know it's user-initiated.
-    pending_warp_initiated_control_mode: Option<WarpInitiatedTmuxControlMode>,
-
-    tmux_control_mode_context: Option<TmuxControlModeContext>,
+    tmux_control_mode_active: bool,
 
     /// The path of the shell binary used for the pending shell session, if any. This is
     /// temporarily stored between the spawning of the child shell process and bootstrap completion.
@@ -481,11 +377,6 @@ pub struct TerminalModel {
     /// This is used to construct a final, populated `SessionInfo` after the session is
     /// bootstrapped.
     pending_session_info: Option<SessionInfo>,
-
-    /// If true, the terminal was bootstrapping but received a ^D from the user. We cannot stop the
-    /// shell from sending us bootstrapping messages, but we can ignore them. This value is always
-    /// cleared at the next precmd, because it is only relevant for the block where it was set.
-    ignore_bootstrapping_messages: bool,
 
     // This session's startup directory path. If None, the startup directory is treated as default
     // (the user's home directory).
@@ -514,14 +405,6 @@ pub struct TerminalModel {
     /// currently only used in Git Bash.
     is_receiving_hook: IsReceivingHook,
 
-    /// `Some(true)` if the model received a SourcedRcFile DCS.
-    ///
-    /// The SourcedRcFile DCS is used to trigger subshell bootstrapping.
-    ///
-    /// This is only `Some()` in between receiving the SourcedRcFile DCS and the next InitShell
-    /// DCS, where it is consumed into `self.pending_session_info`.
-    did_receive_rc_file_dcs: Option<bool>,
-
     /// Whether or not the underlying shell process has terminated.
     handled_exit: bool,
 
@@ -531,12 +414,7 @@ pub struct TerminalModel {
     /// Whether or not to respect secrets that are obfuscated, respecting the Safe Mode/Secret Redaction setting.
     obfuscate_secrets: ObfuscateSecrets,
 
-    tmux_background_outputs: HashMap<u32, Vec<u8>>,
-
-    /// When some, the TerminalModel emits the event [Event::DetectedEndOfSshLogin]. This
-    /// event is emitted either as the initial check or the confirmation check.
-    notify_on_end_of_ssh_login: Option<SshLogin>,
-
+    /// Image metadata indexed by Kitty protocol image IDs.
     pub image_id_to_metadata: HashMap<u32, StoredImageMetadata>,
 
     /// Next ID to use for images where the ID is not explicitly specified
@@ -547,42 +425,6 @@ pub struct TerminalModel {
     /// bootstrap init scripts. Used to validate DCS hook integrity: hooks
     /// carrying an unrecognized session_id are rejected.
     registered_session_ids: HashSet<SessionId>,
-}
-
-#[derive(Clone, Debug)]
-pub struct SshLogin {
-    /// The block id of the ssh session we're tracking
-    block_id: BlockId,
-    notification_state: SshLoginNotificationState,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum SshLoginNotificationState {
-    /// Read all pty output to see if ssh login is complete.
-    Monitoring,
-    /// Read all pty output but don't send another initial notification.
-    SentInitialNotification,
-    /// The final notification has been sent. No need to monitor anymore.
-    Completed,
-}
-
-/// This struct contains metadata for a subshell, and its precence in the SessionInfo indicates
-/// that a session is in a bootstrapped subshell.
-#[derive(Clone, Debug)]
-pub struct SubshellInitializationInfo {
-    /// The command that originally created the process for this subshell
-    pub spawning_command: String,
-
-    /// `true` if the subshell bootstrap was triggered by an RC file snippet that emits the
-    /// `SourcedRcFileForWarp` DCS.
-    pub was_triggered_by_rc_file_snippet: bool,
-
-    /// The subshell was triggered from an EVC invocation
-
-    /// If the subshell is from an SSH command, store the connection details.
-    /// Note that these details come from parsing the ssh command, not from retrieving
-    /// any actual state on the remote host.
-    pub ssh_connection_info: Option<InteractiveSshCommand>,
 }
 
 /// Since a SelectedBlockRange is a range of blocks, it is possible that
@@ -1007,10 +849,6 @@ impl TerminalModel {
         let session_id = 123.into();
         terminal_model.register_session_id(session_id);
 
-        // We need to set the hostname to the local hostname to ensure that we
-        // treat the session as a local one, not a remote one.  (See the
-        // implementation of `SessionInfo::determine_session_type()` for more
-        // details.)
         let hostname = get_local_hostname().unwrap_or_else(|_| "localhost".to_string());
         terminal_model.init_shell(InitShellValue {
             session_id,
@@ -1082,11 +920,9 @@ impl TerminalModel {
             colors,
             override_colors: color::OverrideList::empty(),
             event_proxy,
-            pending_legacy_ssh_session: None,
             pending_shell_launch_data: None,
             active_shell_launch_data: None,
             pending_session_info: None,
-            ignore_bootstrapping_messages: false,
             session_startup_path,
             is_receiving_in_band_command_output: IsReceivingInBandCommandOutput::No,
             #[cfg(windows)]
@@ -1094,14 +930,10 @@ impl TerminalModel {
             is_receiving_completions_output: IsReceivingCompletionsOutput::No,
             is_receiving_iterm_image_data: IsReceivingITermImageData::No,
             is_receiving_kitty_image_data: IsReceivingKittyActionData::No,
-            did_receive_rc_file_dcs: None,
             handled_exit: false,
             shell_launch_state: shell_state,
             obfuscate_secrets,
-            tmux_background_outputs: HashMap::new(),
-            tmux_control_mode_context: None,
-            pending_warp_initiated_control_mode: None,
-            notify_on_end_of_ssh_login: None,
+            tmux_control_mode_active: false,
             is_receiving_hook: IsReceivingHook::No,
             image_id_to_metadata: HashMap::new(),
             // Start mid-way through the u32 range to avoid collisions
@@ -1125,10 +957,6 @@ impl TerminalModel {
     #[cfg(any(test, feature = "integration_tests"))]
     pub fn are_any_events_pending(&self) -> bool {
         self.event_proxy.are_any_events_pending()
-    }
-
-    pub fn ignore_bootstrapping_messages(&mut self) {
-        self.ignore_bootstrapping_messages = true;
     }
 
     pub fn exit(&mut self, reason: ExitReason) {
@@ -1228,10 +1056,6 @@ impl TerminalModel {
         self.block_list.active_block_id()
     }
 
-    pub fn has_pending_ssh_session(&self) -> bool {
-        self.pending_legacy_ssh_session.is_some()
-    }
-
     pub fn pending_shell_type(&self) -> Option<ShellType> {
         self.pending_session_info
             .as_ref()
@@ -1261,12 +1085,6 @@ impl TerminalModel {
 
     pub fn shell_launch_state(&self) -> &ShellLaunchState {
         &self.shell_launch_state
-    }
-
-    pub fn pending_subshell_session(&self) -> Option<&SubshellInitializationInfo> {
-        self.pending_session_info
-            .as_ref()
-            .and_then(|session_info| session_info.subshell_info.as_ref())
     }
 
     pub fn block_list(&self) -> &BlockList {
@@ -1326,19 +1144,17 @@ impl TerminalModel {
         self.prompt_block().map(|block| block.prompt_grid())
     }
 
-    /// Returns **all** selected text across the entire `TerminalView` view hierarchy.
-    /// This includes selected text within command blocks and rich content.
+    /// Returns selected text from the active terminal screen.
     pub fn selection_to_string(
         &self,
         semantic_selection: &SemanticSelection,
         inverted_blocklist: bool,
-        app: &AppContext,
     ) -> Option<String> {
         if self.alt_screen_active {
             self.alt_screen.selection_to_string(semantic_selection)
         } else {
             self.block_list
-                .selection_to_string(semantic_selection, inverted_blocklist, app)
+                .selection_to_string(semantic_selection, inverted_blocklist)
         }
     }
 
@@ -1512,7 +1328,7 @@ impl TerminalModel {
             let num_rows = size_update.new_size.rows();
             let num_cols = size_update.new_size.columns();
 
-            if self.tmux_control_mode_context.is_some() {
+            if self.tmux_control_mode_active {
                 self.emit_handler_event(HandlerEvent::RunTmuxCommand(
                     TmuxCommand::UpdateClientSize { num_rows, num_cols },
                 ));
@@ -1520,13 +1336,8 @@ impl TerminalModel {
         }
     }
 
-    pub fn update_blockheight_items(
-        &mut self,
-        padding: BlockPadding,
-        subshell_separator_height: f32,
-    ) {
-        self.block_list
-            .update_blockheight_items(padding, subshell_separator_height);
+    pub fn update_blockheight_items(&mut self, padding: BlockPadding) {
+        self.block_list.update_blockheight_items(padding);
     }
 
     /// Activate the alternate screen. This copies over relevant state from the
@@ -1683,134 +1494,8 @@ impl TerminalModel {
         self.event_proxy.send_handler_event(event);
     }
 
-    pub fn set_pending_warp_initiated_control_mode(&mut self) {
-        let tmux_installation = self
-            .tmux_control_mode_context
-            .and_then(|context| context.tmux_installation());
-        self.pending_warp_initiated_control_mode =
-            Some(WarpInitiatedTmuxControlMode::new(tmux_installation));
-    }
-
-    pub fn set_pending_warp_initiated_control_mode_with_install_tmux(&mut self, with_root: bool) {
-        self.pending_warp_initiated_control_mode =
-            Some(WarpInitiatedTmuxControlMode::new(Some(if with_root {
-                TmuxInstallationState::InstalledByWarpRootInThisSession
-            } else {
-                TmuxInstallationState::InstalledByWarpInThisSession
-            })));
-    }
-
-    pub fn clear_pending_warp_initiated_control_mode(&mut self) {
-        self.pending_warp_initiated_control_mode = None;
-    }
-
-    /// Informs the terminal model to start watching for ssh output that indicates the session
-    /// has progressed past authentication/login. When login is complete, emit Event::DetectedEndOfSshLogin.
-    pub fn start_notify_on_end_of_ssh_login(&mut self) {
-        let id_of_ssh_block = self.active_block_id().clone();
-        self.notify_on_end_of_ssh_login = Some(SshLogin {
-            block_id: id_of_ssh_block,
-            notification_state: SshLoginNotificationState::Monitoring,
-        });
-    }
-
-    /// Stop monitoring for the end of ssh login.
-    pub fn end_notify_on_ssh_login_complete(&mut self) {
-        self.notify_on_end_of_ssh_login = None;
-    }
-
-    /// Emits the event [Event::DetectedEndOfSshLogin] if the last line of output in the
-    /// ssh session indicates login is complete. The check_type parameter specifies whether
-    /// this is the initial check or a confirmation check (i.e., a previous check has already
-    /// succeeded).
-    ///
-    /// Overall, the heuristic waits for the line "Last login:" to appear in a line of output,
-    /// indicating that login is complete. However, this isn't enough. Users might have a .hushlogin
-    /// that suppresses that output line, so we also have a backup check. When we receive
-    /// a line of output that is not a known SSH output, we consider that to be some mild evidence that
-    /// login is complete. Though, because that output line might be a false alarm (i.e., it could be
-    /// an SSH banner OR a line like "Permission denied."), we wait some amount of time and check again
-    /// before indicating we're ready for warpification.
-    pub fn check_for_end_of_ssh_login(&mut self, confirmation_check: bool) {
-        let Some(mut ssh_login_state) = self.notify_on_end_of_ssh_login.clone() else {
-            return;
-        };
-
-        // Only check for the end of ssh login if it was specifically enabled for the current active block.
-        let active_block = self.block_list().active_block();
-        if &ssh_login_state.block_id != active_block.id() {
-            return;
-        }
-
-        // Only check for the end of ssh login if it wasn't already detected and notified.
-        if ssh_login_state.notification_state == SshLoginNotificationState::Completed {
-            return;
-        }
-
-        let is_initial_check = !confirmation_check;
-        let block_output = active_block.output_to_string();
-        match ssh::util::check_ssh_login_state(&block_output) {
-            SshLoginState::LastLogin | SshLoginState::PromptDetected => {
-                self.event_proxy
-                    .send_terminal_event(Event::DetectedEndOfSshLogin(
-                        SshLoginStatus::ReadyToWarpify,
-                    ));
-
-                ssh_login_state.notification_state = SshLoginNotificationState::Completed;
-            }
-            SshLoginState::NonSshOutput => {
-                // If we detect non-SSH output AND we haven't already notified, send a notification.
-                if is_initial_check {
-                    if ssh_login_state.notification_state == SshLoginNotificationState::Monitoring {
-                        self.event_proxy
-                            .send_terminal_event(Event::DetectedEndOfSshLogin(
-                                SshLoginStatus::RecheckBeforeWarpifying,
-                            ));
-
-                        // We want to avoid emitting redundant events for the initial check.
-                        ssh_login_state.notification_state =
-                            SshLoginNotificationState::SentInitialNotification;
-                    }
-                } else {
-                    self.event_proxy
-                        .send_terminal_event(Event::DetectedEndOfSshLogin(
-                            SshLoginStatus::ReadyToWarpify,
-                        ));
-
-                    ssh_login_state.notification_state = SshLoginNotificationState::Completed;
-                }
-            }
-            SshLoginState::Authenticating => {
-                // False alarm case. If this is the confirmation check and it's detected that
-                // we have NOT completed login, then we should start over and go back to monitoring
-                // each output chunk for lines indicating login completion.
-                if !is_initial_check {
-                    ssh_login_state.notification_state = SshLoginNotificationState::Monitoring;
-                }
-            }
-        }
-
-        // Update the notification state.
-        self.notify_on_end_of_ssh_login = Some(ssh_login_state);
-    }
-
-    pub fn is_ssh_block(&self) -> bool {
-        self.notify_on_end_of_ssh_login.is_some()
-    }
-
     pub fn tmux_control_mode_active(&self) -> bool {
-        self.tmux_control_mode_context.is_some()
-    }
-
-    pub fn is_pending_warp_initiated_control_mode(&self) -> bool {
-        self.pending_warp_initiated_control_mode.is_some()
-    }
-
-    pub fn is_warpified_ssh(&self) -> bool {
-        matches!(
-            self.tmux_control_mode_context,
-            Some(TmuxControlModeContext::WarpInitiatedForSsh { .. })
-        )
+        self.tmux_control_mode_active
     }
 }
 
@@ -2286,7 +1971,6 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn precmd(&mut self, data: PrecmdValue) {
-        self.ignore_bootstrapping_messages = false;
         let session_id = data.session_id;
         let mut env_vars = HashMap::new();
         if let Some(kube_config) = data.kube_config.clone() {
@@ -2326,98 +2010,31 @@ impl ansi::Handler for TerminalModel {
             _ => None,
         };
 
-        let fully_populated_session_info = pending_session_info
-            .merge_from_bootstrapped_value(value, self.tmux_control_mode_context.is_some());
+        let fully_populated_session_info =
+            pending_session_info.merge_from_bootstrapped_value(value);
 
         self.block_list
             .early_output_mut()
             .init_session(&fully_populated_session_info);
 
-        let spawning_command = fully_populated_session_info
-            .subshell_info
-            .as_ref()
-            .map(|subshell_info| subshell_info.spawning_command.clone())
-            .unwrap_or(self.block_list.active_block().command_to_string());
-
         self.emit_handler_event(HandlerEvent::Bootstrapped(BootstrappedEvent {
-            spawning_command,
             session_info: Box::new(fully_populated_session_info),
             restored_block_commands: self.restored_block_commands(),
             rcfiles_duration_seconds,
         }));
     }
 
-    fn pre_interactive_ssh_session(&mut self, _value: PreInteractiveSSHSessionValue) {
-        self.event_proxy
-            .send_terminal_event(Event::PreInteractiveSSHSession);
-    }
-
-    fn ssh(&mut self, value: SSHValue) {
-        if !self.ignore_bootstrapping_messages {
-            let remote_shell = value.remote_shell.clone();
-            let Some(remote_session_id) = value.remote_session_id.map(SessionId::from) else {
-                log::warn!("Rejected SSH hook without remote_session_id");
-                return;
-            };
-            // The value `0` is the legacy/default session ID, not a client-generated
-            // integrity token.
-            if remote_session_id.as_u64() == 0 {
-                log::warn!("Rejected SSH hook with zero remote_session_id");
-                return;
-            }
-            self.register_session_id(remote_session_id);
-            self.pending_legacy_ssh_session = Some(value);
-            self.event_proxy
-                .send_terminal_event(Event::SSH(remote_shell));
-        }
-    }
-
-    fn exit_shell(&mut self, data: ExitShellValue) {
-        log::info!("Received ExitShell hook from shell");
-        self.event_proxy.send_terminal_event(Event::ExitShell {
-            session_id: data.session_id,
-        });
-    }
-
     fn init_shell(&mut self, data: InitShellValue) {
-        if !self.ignore_bootstrapping_messages {
-            let subshell_info = if data.is_subshell {
-                let was_triggered_by_rc_file_snippet =
-                    self.did_receive_rc_file_dcs.take().unwrap_or(false);
-                let spawning_command = self.block_list().active_block().command_to_string();
-
-                let ssh_connection_info =
-                    ssh::util::parse_interactive_ssh_command(&spawning_command);
-
-                Some(SubshellInitializationInfo {
-                    spawning_command,
-                    was_triggered_by_rc_file_snippet,
-                    ssh_connection_info,
-                })
-            } else {
-                None
-            };
-
+        if !self.block_list.is_bootstrapped() && self.pending_session_info.is_none() {
             let shell_type = ShellType::from_name(&data.shell)
                 .unwrap_or_else(|| panic!("invalid shell name: {}", data.shell));
 
             let pending_session_info = SessionInfo::create_pending(
                 shell_type,
                 data,
-                subshell_info,
                 self.pending_shell_launch_data.take(),
-                self.pending_legacy_ssh_session.take(),
-                matches!(
-                    self.tmux_control_mode_context,
-                    Some(TmuxControlModeContext::WarpInitiatedForSsh { .. })
-                ),
-                self.block_list().active_block().session_id(),
             );
             self.pending_session_info = Some(pending_session_info.clone());
-
-            if self.block_list().is_bootstrapped() {
-                self.block_list_mut().reinit_shell();
-            }
 
             self.emit_handler_event(HandlerEvent::InitShell {
                 pending_session_info: Box::new(pending_session_info),
@@ -2431,99 +2048,6 @@ impl ansi::Handler for TerminalModel {
 
     fn input_buffer(&mut self, data: InputBufferValue) {
         delegate!(self.input_buffer(data));
-    }
-
-    fn init_subshell(&mut self, data: InitSubshellValue) {
-        let is_tmux_ssh = self.pending_warp_initiated_control_mode.is_some();
-        let shell_type = ShellType::from_name(data.shell.as_str());
-        if let Some(shell_type) = shell_type {
-            self.event_proxy
-                .send_terminal_event(Event::InitSubshell(InitSubshellEvent {
-                    shell_type,
-                    uname: data.uname,
-                }));
-        } else {
-            log::error!(
-                "Received invalid shell name in init_subshell: {} | is_tmux_ssh: {}",
-                data.shell,
-                is_tmux_ssh
-            );
-            if is_tmux_ssh {
-                self.event_proxy
-                    .send_terminal_event(Event::RemoteWarpificationIsUnavailable(
-                        WarpificationUnavailableReason::UnsupportedShell {
-                            shell_name: data.shell,
-                        },
-                    ))
-            }
-        }
-    }
-
-    fn sourced_rc_file(&mut self, data: SourcedRcFileForWarpValue) {
-        // If the blocklist is already bootstrapped, the user's RC file must be sourced in a
-        // subshell.
-        if self.block_list.is_bootstrapped() {
-            self.did_receive_rc_file_dcs = Some(true);
-            let shell_type = ShellType::from_name(data.shell.as_str());
-            match shell_type {
-                Some(shell_type) => {
-                    self.event_proxy
-                        .send_terminal_event(Event::SourcedRcFileInSubshell(
-                            SourcedRcFileInSubshellEvent {
-                                shell_type,
-                                uname: data.uname,
-                                tmux: data.tmux,
-                            },
-                        ))
-                }
-                None => {
-                    log::error!(
-                        "Received invalid shell name in SourcedRCFileForWarpValue: {}",
-                        data.shell
-                    );
-                }
-            }
-        }
-    }
-
-    fn init_ssh(&mut self, data: InitSshValue) {
-        let shell_type = ShellType::from_name(data.shell.as_str());
-        match shell_type {
-            Some(shell_type @ (ShellType::Bash | ShellType::Zsh | ShellType::Fish)) => self
-                .event_proxy
-                .send_terminal_event(Event::InitSsh(InitSshEvent {
-                    shell_type,
-                    uname: data.uname,
-                })),
-            _ => self
-                .event_proxy
-                .send_terminal_event(Event::RemoteWarpificationIsUnavailable(
-                    WarpificationUnavailableReason::UnsupportedShell {
-                        shell_name: data.shell,
-                    },
-                )),
-        }
-    }
-
-    fn remote_warpification_is_unavailable(&mut self, data: WarpificationUnavailableReason) {
-        self.event_proxy
-            .send_terminal_event(Event::RemoteWarpificationIsUnavailable(data));
-    }
-
-    fn notify_ssh_tmux_is_installed(&mut self, tmux_installation: TmuxInstallationState) {
-        if let Some(ref mut warp_initiated_for_ssh) = self.pending_warp_initiated_control_mode {
-            warp_initiated_for_ssh.tmux_installation = Some(tmux_installation);
-        }
-        self.event_proxy
-            .send_terminal_event(Event::SshTmuxInstaller(tmux_installation));
-    }
-
-    fn tmux_install_failed(&mut self, data: TmuxInstallFailedInfo) {
-        self.event_proxy
-            .send_terminal_event(Event::TmuxInstallFailed {
-                line: data.line,
-                command: data.command,
-            });
     }
 
     fn start_in_band_command_output(&mut self) {
@@ -2578,19 +2102,6 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn on_finish_byte_processing(&mut self, input: &ansi::ProcessorInput<'_>) {
-        if let Some(SshLogin {
-            notification_state, ..
-        }) = &self.notify_on_end_of_ssh_login
-        {
-            if matches!(
-                notification_state,
-                SshLoginNotificationState::Monitoring
-                    | SshLoginNotificationState::SentInitialNotification
-            ) {
-                self.check_for_end_of_ssh_login(false);
-            }
-        }
-
         let bytes = input.bytes();
 
         // Send a copy of the bytes to subscribers.
@@ -2610,33 +2121,9 @@ impl ansi::Handler for TerminalModel {
 
     fn tmux_control_mode_event(&mut self, event: tmux::ControlModeEvent) {
         match event {
-            tmux::ControlModeEvent::BackgroundPaneOutput { pane, byte } => {
-                let output = self.tmux_background_outputs.entry(pane).or_default();
-                output.push(byte);
-                if byte == b'\n' && output.ends_with(b"$$$\r\n") {
-                    match tmux::parse_generator_output(output) {
-                        Some(command_event) => {
-                            self.event_proxy
-                                .send_terminal_event(Event::ExecutedInBandCommand(command_event));
-                        }
-                        None => {
-                            log::warn!(
-                                "Could not parse tmux generator output: {:?}",
-                                AsciiDebug(output)
-                            );
-                        }
-                    }
-                    self.tmux_background_outputs.remove(&pane);
-                }
-            }
+            tmux::ControlModeEvent::BackgroundPaneOutput { .. } => {}
             tmux::ControlModeEvent::Starting => {
-                if let Some(warp_initiated_for_ssh) = self.pending_warp_initiated_control_mode {
-                    self.tmux_control_mode_context = Some(
-                        TmuxControlModeContext::WarpInitiatedForSsh(warp_initiated_for_ssh),
-                    );
-                } else {
-                    self.tmux_control_mode_context = Some(TmuxControlModeContext::UserInitiated);
-                }
+                self.tmux_control_mode_active = true;
                 self.emit_handler_event(HandlerEvent::StartTmuxControlMode);
 
                 self.emit_handler_event(HandlerEvent::RunTmuxCommand(
@@ -2647,30 +2134,16 @@ impl ansi::Handler for TerminalModel {
                 let num_rows = size.rows();
                 let num_cols = size.columns();
 
-                if self.tmux_control_mode_context != Some(TmuxControlModeContext::UserInitiated) {
-                    // We don't want to intentionally disable persistence when the user runs tmux control
-                    // mode on their own.
-                    self.emit_handler_event(HandlerEvent::RunTmuxCommand(
-                        TmuxCommand::SetDestroyUnattached,
-                    ));
-
-                    self.emit_handler_event(HandlerEvent::RunTmuxCommand(
-                        TmuxCommand::SetWindowSizeToSmallest,
-                    ));
-                }
-
                 self.emit_handler_event(HandlerEvent::RunTmuxCommand(
                     TmuxCommand::UpdateClientSize { num_cols, num_rows },
                 ));
             }
             tmux::ControlModeEvent::Exited => {
-                self.tmux_control_mode_context = None;
+                self.tmux_control_mode_active = false;
                 self.emit_handler_event(HandlerEvent::EndTmuxControlMode);
             }
             tmux::ControlModeEvent::ControlModeReady { primary_pane, .. } => {
                 self.emit_handler_event(HandlerEvent::TmuxControlModeReady { primary_pane });
-                self.event_proxy
-                    .send_terminal_event(Event::TmuxControlModeReady { primary_pane });
             }
         }
     }

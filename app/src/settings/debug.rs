@@ -10,7 +10,7 @@ use settings::{macros::define_settings_group, Setting, SupportedPlatforms, SyncT
 //
 // If `are_in_band_generators_disabled` is `true`, then in-band generators are _never_ used to
 // power completions/syntax highlighting in _any_ new session.  For sessions that have no
-// alternative completions method (e.g. remote non-SSH subshells), completions and syntax
+// alternative completions method, completions and syntax
 // highlighting are broken. This setting takes precedence over
 // `are_in_band_generators_for_all_sessions_enabled`. This is only offered as a setting as a sort
 // of 'kill-switch' for in-band generators, should a particularly bad bug appear during or shortly

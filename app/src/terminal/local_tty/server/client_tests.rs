@@ -36,7 +36,6 @@ fn pty_options() -> PtyOptions {
         )),
         start_dir: None,
         env_vars: Default::default(),
-        enable_ssh_wrapper: false,
         shell_debug_mode: false,
         honor_ps1: false,
         close_fds: true,

@@ -7,7 +7,7 @@ use crate::terminal::{
         ansi::{self, Handler as _, PreexecValue},
         blocks::{
             insert_block,
-            tests::{command_finished_and_precmd, input_string, new_bootstrapped_block_list},
+            tests::{command_finished_and_precmd, new_bootstrapped_block_list},
         },
         test_utils,
     },
@@ -701,7 +701,7 @@ fn test_selection_is_removed_if_contained_within_active_truncated_block() {
 #[test]
 fn test_smart_selection_in_single_block() {
     App::test((), |app| async move {
-        app.read(|ctx| {
+        app.read(|_| {
             let mut block_list =
                 new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
 
@@ -731,7 +731,7 @@ fn test_smart_selection_in_single_block() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("https://warp.dev/about".to_string())
             );
             block_list.clear_selection();
@@ -749,7 +749,7 @@ fn test_smart_selection_in_single_block() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("https://warp.dev/about".to_string())
             );
             block_list.clear_selection();
@@ -767,7 +767,7 @@ fn test_smart_selection_in_single_block() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("https://warp.dev/about hello".to_string())
             );
             block_list.clear_selection();
@@ -785,7 +785,7 @@ fn test_smart_selection_in_single_block() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("about hello/world.js".to_string())
             );
             block_list.clear_selection();
@@ -796,7 +796,7 @@ fn test_smart_selection_in_single_block() {
 #[test]
 fn test_smart_selection_in_multiple_blocks() {
     App::test((), |app| async move {
-        app.read(|ctx| {
+        app.read(|_| {
             let mut block_list =
                 new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
 
@@ -838,7 +838,7 @@ fn test_smart_selection_in_multiple_blocks() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("https://warp.dev/about hello/world.js\nhttps".to_string())
             );
             block_list.clear_selection();
@@ -857,7 +857,7 @@ fn test_smart_selection_in_multiple_blocks() {
             );
 
             assert_eq!(
-        block_list.selection_to_string(&semantic_selection, false, ctx),
+        block_list.selection_to_string(&semantic_selection, false),
         Some(
             "hello/world.js\nhttps://warp.dev/about hello/world.js\necho 192.168.0.1\n192.168"
                 .to_string()
@@ -878,7 +878,7 @@ fn test_smart_selection_in_multiple_blocks() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("dev/about hello/world.js\necho 192.168.0.1".to_string())
             );
             block_list.clear_selection();
@@ -889,7 +889,7 @@ fn test_smart_selection_in_multiple_blocks() {
 #[test]
 fn test_semantic_selection_with_custom_boundaries() {
     App::test((), |app| async move {
-        app.read(|ctx| {
+        app.read(|_| {
             let mut block_list =
                 new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
 
@@ -915,7 +915,7 @@ fn test_semantic_selection_with_custom_boundaries() {
             block_list.update_selection(BlockListPoint::new(output_grid_offset, 0), Side::Right);
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("localhost:3000".to_string())
             );
             block_list.clear_selection();
@@ -926,7 +926,7 @@ fn test_semantic_selection_with_custom_boundaries() {
 #[test]
 fn test_smart_selection_override() {
     App::test((), |app| async move {
-        app.read(|ctx| {
+        app.read(|_| {
             let mut block_list =
                 new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
 
@@ -955,7 +955,7 @@ fn test_smart_selection_override() {
             block_list.update_selection(BlockListPoint::new(2.0, 0), Side::Right);
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("https://warp.dev/about hello/world".to_string())
             );
         })
@@ -965,7 +965,7 @@ fn test_smart_selection_override() {
 #[test]
 pub fn test_selection_to_string() {
     App::test((), |app| async move {
-        app.read(|ctx| {
+        app.read(|_| {
             let mut block_list =
                 new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
             let bootstrapped_block_list_len = block_list.blocks().len();
@@ -1016,7 +1016,7 @@ pub fn test_selection_to_string() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("foo".to_string())
             );
 
@@ -1034,7 +1034,7 @@ pub fn test_selection_to_string() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("foo\nbar\nbazz\nfoo".to_string())
             );
 
@@ -1050,7 +1050,7 @@ pub fn test_selection_to_string() {
                 Side::Right,
             );
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("foo\nbar\nbazz\nfoo\nbar\nbazz\nfoo".to_string())
             );
 
@@ -1067,7 +1067,7 @@ pub fn test_selection_to_string() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some(format!("{}{}", "foo\nbar\nbazz\n".repeat(3), "foo"))
             );
 
@@ -1083,7 +1083,7 @@ pub fn test_selection_to_string() {
                 Side::Right,
             );
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("foo\nbar\nbazz\nfoo".to_string())
             )
         })
@@ -1093,7 +1093,7 @@ pub fn test_selection_to_string() {
 #[test]
 pub fn test_selection_to_string_inverted_blocklist() {
     App::test((), |app| async move {
-        app.read(|ctx| {
+        app.read(|_| {
     let mut block_list =
         new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
 
@@ -1127,7 +1127,7 @@ pub fn test_selection_to_string_inverted_blocklist() {
     block_list.update_selection(end, Side::Right);
 
     assert_eq!(
-        block_list.selection_to_string(&semantic_selection, true, ctx),
+        block_list.selection_to_string(&semantic_selection, true),
         Some("block B input\nblock B output\nblock A input\nblock A output".to_string())
     );
 
@@ -1153,7 +1153,7 @@ pub fn test_selection_to_string_inverted_blocklist() {
     block_list.update_selection(end, Side::Right);
 
     assert_eq!(
-            block_list.selection_to_string(&semantic_selection, true, ctx),
+            block_list.selection_to_string(&semantic_selection, true),
             Some("block D input\nblock D output\nblock C input\nblock C output\nblock B input\nblock B output\nblock A input\nblock A output".to_string())
         );
     })
@@ -1218,87 +1218,34 @@ pub fn test_select_left_select_right() {
 #[test]
 pub fn test_selection_to_string_hidden_blocks() {
     App::test((), |app| async move {
-        app.read(|ctx| {
-            let mut block_list =
+        app.read(|_| {
+            let mut blocks =
                 new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
-            let bootstrapped_block_list_len = block_list.blocks().len();
-
-            // Create a regular block with 1 command line and 1 output line
-            block_list.start_active_block();
-            input_string(&mut block_list, "before");
-            block_list.carriage_return();
-            block_list.linefeed();
-            block_list.preexec(Default::default());
-            input_string(&mut block_list, "foo");
-            block_list.carriage_return();
-            block_list.linefeed();
-
-            // Simulate creating an SSH session
-            block_list.reinit_shell();
-            // Write some data to the bootstrap block, which should be hidden.
-            input_string(&mut block_list, "this should be hidden and not copied");
-            block_list.carriage_return();
-            block_list.linefeed();
-            command_finished_and_precmd(&mut block_list);
-
-            // Simulate the login block
-            block_list.start_active_block();
-            block_list.preexec(Default::default());
-            command_finished_and_precmd(&mut block_list);
-
-            // Create another regular block with 1 command line and 1 output line
-            insert_block(&mut block_list, "after\n", "bar\n");
-
-            // There are 4 additional blocks: the block with command "before", the SSH
-            // bootstrap block, the login block, and the final block.
-            assert_eq!(block_list.blocks.len(), bootstrapped_block_list_len + 4);
-
-            assert_eq!(
-                block_list.blocks[bootstrapped_block_list_len - 1]
-                    .prompt_and_command_number_of_rows(),
-                1
-            );
-            assert_eq!(
-                block_list.blocks[bootstrapped_block_list_len - 1]
-                    .output_grid()
-                    .len(),
-                1
-            );
-
-            assert_eq!(
-                block_list.blocks[bootstrapped_block_list_len + 2]
-                    .prompt_and_command_number_of_rows(),
-                1
-            );
-            assert_eq!(
-                block_list.blocks[bootstrapped_block_list_len + 2]
-                    .output_grid()
-                    .len(),
-                1
-            );
+            insert_block(&mut blocks, "before\n", "foo\n");
+            let hidden = insert_block(&mut blocks, "hidden\n", "this should not be copied\n");
+            blocks.blocks_mut()[hidden.0].hide();
+            blocks.update_block_height_at_idx(hidden);
+            insert_block(&mut blocks, "after\n", "bar\n");
 
             let semantic_selection = SemanticSelection::mock(false, "");
-            // Create a selection that spans from command grid of the before block to output grid of the
-            // after block.
-            block_list.start_selection(
-                BlockListPoint::new(1.0, 0),
+            blocks.start_selection(
+                BlockListPoint::new(1., 0),
                 SelectionType::Simple,
                 Side::Left,
             );
-            block_list.update_selection(BlockListPoint::new(7., 3), Side::Right);
-
+            blocks.update_selection(BlockListPoint::new(7., 3), Side::Right);
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
-                Some("before\nfoo\nafter\nbar".into())
+                blocks.selection_to_string(&semantic_selection, false),
+                Some("before\nfoo\nafter\nbar".to_owned())
             );
-        })
-    })
+        });
+    });
 }
 
 #[test]
 pub fn test_rect_selection_single_block() {
     App::test((), |app| async move {
-        app.read(|ctx| {
+        app.read(|_| {
             let mut blocks =
                 new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
 
@@ -1319,7 +1266,7 @@ pub fn test_rect_selection_single_block() {
             blocks.update_selection(BlockListPoint::new(output_grid_offset + 2., 6), Side::Right);
 
             assert_eq!(
-                blocks.selection_to_string(&semantic_selection, false, ctx),
+                blocks.selection_to_string(&semantic_selection, false),
                 Some("efore\nfoo\nafter".to_string())
             );
 
@@ -1333,7 +1280,7 @@ pub fn test_rect_selection_single_block() {
             blocks.update_selection(BlockListPoint::new(output_grid_offset, 0), Side::Right);
 
             assert_eq!(
-                blocks.selection_to_string(&semantic_selection, false, ctx),
+                blocks.selection_to_string(&semantic_selection, false),
                 Some("efore\nfoo\nafter".to_string())
             );
 
@@ -1382,7 +1329,7 @@ pub fn test_rect_selection_single_block() {
             );
 
             assert_eq!(
-                blocks.selection_to_string(&semantic_selection, false, ctx),
+                blocks.selection_to_string(&semantic_selection, false),
                 Some("efore\noo\nfter".to_string())
             );
 
@@ -1431,7 +1378,7 @@ pub fn test_rect_selection_single_block() {
             );
 
             assert_eq!(
-                blocks.selection_to_string(&semantic_selection, false, ctx),
+                blocks.selection_to_string(&semantic_selection, false),
                 Some("or\n\ner".to_string())
             );
 
@@ -1479,7 +1426,7 @@ pub fn test_rect_selection_single_block() {
             );
 
             assert_eq!(
-                blocks.selection_to_string(&semantic_selection, false, ctx),
+                blocks.selection_to_string(&semantic_selection, false),
                 Some("or\n\ner".to_string())
             );
         })
@@ -1489,7 +1436,7 @@ pub fn test_rect_selection_single_block() {
 #[test]
 pub fn test_rect_selection_multi_block() {
     App::test((), |app| async move {
-        app.read(|ctx| {
+        app.read(|_| {
             let mut block_list =
                 new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
 
@@ -1523,7 +1470,7 @@ pub fn test_rect_selection_multi_block() {
             );
 
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, false, ctx),
+                block_list.selection_to_string(&semantic_selection, false),
                 Some("firs\nline\nseco\nline".to_string())
             );
         })
@@ -1533,7 +1480,7 @@ pub fn test_rect_selection_multi_block() {
 #[test]
 pub fn test_rect_selection_inverted_multi_block() {
     App::test((), |app| async move {
-        app.read(|ctx| {
+        app.read(|_| {
             let mut block_list =
                 new_bootstrapped_block_list(None, None, ChannelEventListener::new_for_test());
 
@@ -1575,7 +1522,7 @@ pub fn test_rect_selection_inverted_multi_block() {
             // bloc|k A|
             //  out|put|
             assert_eq!(
-                block_list.selection_to_string(&semantic_selection, true, ctx),
+                block_list.selection_to_string(&semantic_selection, true),
                 Some("k B\nut\nk B\nput\nk A\nut\nk A\nput".to_string())
             );
         })

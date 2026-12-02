@@ -16,7 +16,6 @@ use crate::{
         safe_mode_settings::SafeModeSettings,
         session_settings::{SessionSettings, SessionSettingsChangedEvent},
         settings::TerminalSettings,
-        warpify::settings::WarpifySettings,
         BlockListSettings,
     },
     undo_close::UndoCloseSettings,
@@ -32,8 +31,8 @@ use super::{
     AccessibilitySettings, AliasExpansionSettings, AppEditorSettings, BlockVisibilitySettings,
     CLIAgentSettings, ChangelogSettings, DebugSettings, EmacsBindingsSettings, FontSettings,
     FontSettingsChangedEvent, GPUSettings, InputBoxType, InputModeSettings, InputSettings,
-    PaneSettings, SameLinePromptBlockSettings, ScrollSettings, SelectionSettings, SshSettings,
-    ThemeSettings, VimBannerSettings,
+    PaneSettings, SameLinePromptBlockSettings, ScrollSettings, SelectionSettings, ThemeSettings,
+    VimBannerSettings,
 };
 
 pub struct UserDefaultsOnStartup {
@@ -76,10 +75,8 @@ pub fn register_all_settings(ctx: &mut AppContext) {
     AppIconSettings::register(ctx);
     AppEditorSettings::register(ctx);
     InputSettings::register(ctx);
-    WarpifySettings::register(ctx);
     AltScreenReporting::register(ctx);
     UndoCloseSettings::register(ctx);
-    SshSettings::register(ctx);
     VimBannerSettings::register(ctx);
     EmacsBindingsSettings::register(ctx);
     SameLinePromptBlockSettings::register(ctx);

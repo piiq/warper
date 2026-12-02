@@ -31,14 +31,13 @@ use warpui::{platform::OperatingSystem, Entity, ModelContext, SingletonEntity};
 use crate::terminal::event::ExecutedExecutorCommandEvent;
 use crate::terminal::ShellHost;
 use crate::terminal::ShellLaunchData;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::RwLock;
 
 use crate::terminal::shell::{Shell, ShellType};
-use crate::terminal::warpify::SubshellSource;
 use crate::terminal::History;
 
-use super::ansi::{BootstrappedValue, InitShellValue, SSHValue};
-use super::terminal_model::{HistoryEntry, SubshellInitializationInfo};
+use super::ansi::{BootstrappedValue, InitShellValue};
+use super::terminal_model::HistoryEntry;
 
 #[derive(thiserror::Error, Debug)]
 pub enum ReadHistoryContentsError {
@@ -67,8 +66,7 @@ pub use warp_core::SessionId;
 /// Information about the sessions within a given terminal pane/top-level
 /// shell.
 ///
-/// This stores multiple sessions as each bootstrapped subshell is a separate
-/// session (whether it's a true subshell or an SSH session).
+/// Sessions are keyed by the IDs assigned when Warper launches their shells.
 #[derive(Debug)]
 pub struct Sessions {
     /// The start time for pending sessions, keyed by the session's
@@ -98,10 +96,6 @@ pub struct Sessions {
 #[derive(Clone, Debug)]
 pub struct SessionBootstrappedEvent {
     pub session_id: SessionId,
-    pub spawning_command: String,
-    pub shell: Shell,
-    pub subshell_info: Option<SubshellInitializationInfo>,
-    pub session_type: BootstrapSessionType,
 }
 
 /// Set of events produced the [`Sessions`] model.
@@ -209,7 +203,6 @@ impl Sessions {
     pub fn initialize_bootstrapped_session(
         &mut self,
         session_info: SessionInfo,
-        spawning_command: String,
         restored_block_commands: Vec<HistoryEntry>,
         _rcfiles_duration_seconds: Option<f64>,
         ctx: &mut ModelContext<Self>,
@@ -227,16 +220,10 @@ impl Sessions {
             let _ = in_band_command_output_rx;
             executor.clone()
         } else {
-            let parent_session_info = session_info
-                .spawning_session_id
-                .as_ref()
-                .and_then(|session_id| self.sessions.get(session_id))
-                .map(|session| &session.info);
             command_executor::new_command_executor_for_session(
                 &session_info,
                 &self.executor_command_tx,
                 in_band_command_output_rx,
-                parent_session_info,
                 ctx,
             )
         };
@@ -280,13 +267,7 @@ impl Sessions {
         });
 
         ctx.emit(SessionsEvent::SessionBootstrapped(Box::new(
-            SessionBootstrappedEvent {
-                session_id,
-                spawning_command,
-                shell: session_info.shell,
-                subshell_info: session_info.subshell_info,
-                session_type: session_info.session_type,
-            },
+            SessionBootstrappedEvent { session_id },
         )))
     }
 
@@ -302,19 +283,6 @@ impl Sessions {
     /// they are pending or fully bootstrapped.
     pub fn has_pending_or_bootstrapped_session(&self) -> bool {
         !self.pending_session_start_times.is_empty() || !self.sessions.is_empty()
-    }
-
-    /// Returns a map of the spawning commands for all subshell sessions, keyed the session's `SessionId`.
-    pub fn spawning_command_for_subshell_sessions(&self) -> HashMap<SessionId, SubshellSource> {
-        self.sessions
-            .iter()
-            .filter_map(|(id, session)| {
-                session
-                    .subshell_info()
-                    .as_ref()
-                    .map(|info| (*id, SubshellSource::Command(info.spawning_command.clone())))
-            })
-            .collect()
     }
 
     /// Handles an [`ExecutedExecutorCommandEvent`] by forwarding the event to
@@ -369,12 +337,6 @@ impl From<&SessionType> for command_corrections::SessionType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IsLegacySSHSession {
-    Yes { socket_path: PathBuf },
-    No,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostInfo {
     // TODO(CORE-2219): This should be an enum instead of a string
@@ -415,7 +377,6 @@ pub struct SessionInfo {
     pub histfile: Option<String>,
     pub user: String,
     pub hostname: String,
-    pub subshell_info: Option<SubshellInitializationInfo>,
     pub path: Option<String>,
     pub environment_variable_names: HashSet<SmolStr>,
     pub aliases: HashMap<SmolStr, String>,
@@ -424,15 +385,11 @@ pub struct SessionInfo {
     pub function_names: HashSet<SmolStr>,
     pub builtins: HashSet<SmolStr>,
     pub keywords: Vec<SmolStr>,
-    pub is_legacy_ssh_session: IsLegacySSHSession,
     pub home_dir: Option<String>,
     pub editor: Option<String>,
-    pub session_type: BootstrapSessionType,
+    pub session_type: SessionType,
     pub host_info: HostInfo,
-    pub tmux_control_mode: bool,
     pub wsl_name: Option<String>,
-    /// If this is a subshell or remote session, e.g. ssh, store the parent session ID here.
-    pub spawning_session_id: Option<SessionId>,
 }
 
 impl SessionInfo {
@@ -445,48 +402,15 @@ impl SessionInfo {
     pub fn create_pending(
         shell_type: ShellType,
         init_shell_value: InitShellValue,
-        subshell_info: Option<SubshellInitializationInfo>,
         launch_data: Option<ShellLaunchData>,
-        legacy_ssh_session: Option<SSHValue>,
-        is_warpified_ssh_session: bool,
-        active_block_session_id: Option<SessionId>,
     ) -> Self {
-        let is_legacy_ssh_session = match legacy_ssh_session {
-            Some(ssh_value) => IsLegacySSHSession::Yes {
-                socket_path: ssh_value.socket_path,
-            },
-            None => IsLegacySSHSession::No,
-        };
-
-        if launch_data.is_none() && is_legacy_ssh_session == IsLegacySSHSession::No {
-            log::warn!("pending_local_shell_path was None for a local session");
-        }
-
-        // Compare the hostname of the session bootstrap payload with the hostname of the machine
-        // to determine if this is a local or remote session.
-        let session_type = Self::determine_session_type(
-            &init_shell_value,
-            is_warpified_ssh_session
-                || matches!(&is_legacy_ssh_session, IsLegacySSHSession::Yes { .. }),
-        );
-
-        let spawning_session_id = if matches!(session_type, BootstrapSessionType::WarpifiedRemote)
-            || subshell_info.is_some()
-        {
-            active_block_session_id
-        } else {
-            None
-        };
-
         SessionInfo {
             session_id: init_shell_value.session_id,
             shell: Shell::new(shell_type, None, None, Default::default(), None),
             launch_data,
             user: init_shell_value.user,
             hostname: init_shell_value.hostname,
-            session_type,
-            subshell_info,
-            is_legacy_ssh_session,
+            session_type: SessionType::Local,
             environment_variable_names: Default::default(),
             path: None,
             home_dir: None,
@@ -498,32 +422,7 @@ impl SessionInfo {
             builtins: Default::default(),
             keywords: Default::default(),
             host_info: Default::default(),
-            tmux_control_mode: false,
             wsl_name: init_shell_value.wsl_name,
-            spawning_session_id,
-        }
-    }
-
-    fn determine_session_type(
-        init_shell_value: &InitShellValue,
-        is_warpified_ssh_session: bool,
-    ) -> BootstrapSessionType {
-        match get_local_hostname() {
-            Ok(local_hostname) => {
-                // Ensures subshells are treated as local
-                if local_hostname == init_shell_value.hostname &&
-                // Ensures `ssh localhost` is treated as remote
-                !is_warpified_ssh_session
-                {
-                    BootstrapSessionType::Local
-                } else {
-                    BootstrapSessionType::WarpifiedRemote
-                }
-            }
-            Err(e) => {
-                crate::report_error!(e);
-                BootstrapSessionType::Local
-            }
         }
     }
 
@@ -533,11 +432,7 @@ impl SessionInfo {
     ///
     /// This should be called on the pending `SessionInfo` after the session is bootstrapped and
     /// used to create the canonical `Session` object for the newly bootstrapped session.
-    pub fn merge_from_bootstrapped_value(
-        mut self,
-        bootstrapped_value: BootstrappedValue,
-        tmux_control_mode: bool,
-    ) -> Self {
+    pub fn merge_from_bootstrapped_value(mut self, bootstrapped_value: BootstrappedValue) -> Self {
         // Determine the value from the bootstrap message, falling back to the cached shell type
         // (from the `InitShell` payload) if unable to parse.
         let shell_type = match ShellType::from_name(bootstrapped_value.shell.as_str()) {
@@ -617,15 +512,11 @@ impl SessionInfo {
             keywords: keywords.unwrap_or_default(),
             home_dir,
             editor: bootstrapped_value.editor,
-            is_legacy_ssh_session: self.is_legacy_ssh_session,
-            subshell_info: self.subshell_info.take(),
             host_info: HostInfo {
                 os_category: bootstrapped_value.os_category,
                 linux_distribution: bootstrapped_value.linux_distribution,
             },
-            tmux_control_mode,
             wsl_name: bootstrapped_value.wsl_name,
-            spawning_session_id: self.spawning_session_id,
         }
     }
 
@@ -665,40 +556,13 @@ impl SessionInfo {
     }
 }
 
-/// The session type determined at bootstrap time.
-///
-/// Unlike [`SessionType`], this does not carry a `host_id` because that
-/// information is not available until the remote session handshake completes,
-/// which happens *after* the session is bootstrapped.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BootstrapSessionType {
-    /// The session host is the same host where Warp is running.
-    Local,
-
-    /// The session host is a different host from where Warp is running.
-    WarpifiedRemote,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionType {
     /// The session host is the same host where Warp is running.
     Local,
 
-    /// The session host is a different host from where Warp is running.
-    /// Note that we only know this for sure when we Warpify a block.
-    ///
-    /// `host_id` is retained for restored remote-session metadata. New
-    /// remote session handshakes no longer populate it.
+    /// Legacy remote-session metadata retained for restored terminal history.
     WarpifiedRemote { host_id: Option<warp_core::HostId> },
-}
-
-impl From<BootstrapSessionType> for SessionType {
-    fn from(bst: BootstrapSessionType) -> Self {
-        match bst {
-            BootstrapSessionType::Local => SessionType::Local,
-            BootstrapSessionType::WarpifiedRemote => SessionType::WarpifiedRemote { host_id: None },
-        }
-    }
 }
 
 /// Represents session state and context, mostly populated and constructed at session bootstrap
@@ -717,10 +581,6 @@ pub struct Session {
     command_executor: RwLock<Arc<dyn CommandExecutor>>,
     load_external_commands_future: OnceCell<Shared<BoxFuture<'static, ()>>>,
     command_case_sensitivity: TopLevelCommandCaseSensitivity,
-    /// The authoritative session type, initially derived from the
-    /// [`BootstrapSessionType`] in `SessionInfo`. Interior mutability allows
-    /// updating through `Arc<Session>`.
-    session_type: Mutex<SessionType>,
 }
 
 impl Session {
@@ -735,14 +595,12 @@ impl Session {
             .map(TopLevelCommandCaseSensitivity::from_os_category)
             .unwrap_or_else(|| OperatingSystem::get().into());
 
-        let session_type = SessionType::from(session_info.session_type.clone());
         Self {
             info: session_info,
             external_commands: Arc::new(OnceCell::new()),
             command_executor: RwLock::new(command_executor),
             load_external_commands_future: Default::default(),
             command_case_sensitivity,
-            session_type: Mutex::new(session_type),
         }
     }
 
@@ -759,16 +617,7 @@ impl Session {
     }
 
     pub fn session_type(&self) -> SessionType {
-        self.session_type.lock().clone()
-    }
-
-    /// Updates the `host_id` on a `WarpifiedRemote` session type after the
-    /// remote session handshake completes (or clears it on disconnect).
-    pub fn set_remote_host_id(&self, host_id: Option<warp_core::HostId>) {
-        let mut st = self.session_type.lock();
-        if let SessionType::WarpifiedRemote { host_id: ref mut h } = *st {
-            *h = host_id;
-        }
+        self.info.session_type.clone()
     }
 
     pub fn shell_family(&self) -> ShellFamily {
@@ -804,19 +653,6 @@ impl Session {
 
     pub fn host_info(&self) -> HostInfo {
         self.info.host_info.clone()
-    }
-
-    pub fn is_legacy_ssh_session(&self) -> bool {
-        matches!(
-            self.info.is_legacy_ssh_session,
-            IsLegacySSHSession::Yes { .. }
-        )
-    }
-
-    pub fn is_subshell_or_ssh(&self) -> bool {
-        matches!(self.session_type(), SessionType::WarpifiedRemote { .. })
-            || self.is_legacy_ssh_session()
-            || self.subshell_info().is_some()
     }
 
     pub fn is_wsl(&self) -> bool {
@@ -885,10 +721,6 @@ impl Session {
 
     pub fn builtins(&self) -> &HashSet<SmolStr> {
         &self.info.builtins
-    }
-
-    pub fn subshell_info(&self) -> &Option<SubshellInitializationInfo> {
-        &self.info.subshell_info
     }
 
     /// Replaces the command executor for this session.
@@ -1170,71 +1002,9 @@ impl Session {
         }
     }
 
-    async fn read_history_for_remote_session(&self) -> Vec<String> {
-        let histfile = &self.info.histfile;
-        let shell_type = self.info.shell.shell_type();
-
-        let history_files = histfile.as_ref().map_or_else(
-            || shell_type.history_files(),
-            |histfile| vec![histfile.to_string()],
-        );
-
-        for history_file in history_files {
-            if let Some(command_history) = self.read_history_from_file(history_file.as_str()).await
-            {
-                return command_history;
-            }
-        }
-
-        log::info!(
-            "No history file found for shell {}, starting with empty history",
-            shell_type.name()
-        );
-        Vec::new()
-    }
-
-    async fn read_history_from_file(&self, history_file: &str) -> Option<Vec<String>> {
-        let env_vars = self
-            .info
-            .path
-            .as_deref()
-            .map(|path| HashMap::from_iter([("PATH".to_string(), path.to_string())]));
-
-        let output_in_bytes = self
-            .execute_command(
-                format!("cat {history_file}").as_str(),
-                None,
-                env_vars,
-                ExecuteCommandOptions::default(),
-            )
-            .await
-            .ok()?;
-
-        match output_in_bytes.status {
-            CommandExitStatus::Success => {
-                log::info!("Successfully parsed history file");
-                Some(
-                    self.info
-                        .shell
-                        .shell_type()
-                        .parse_history(output_in_bytes.output()),
-                )
-            }
-            CommandExitStatus::Failure => {
-                log::error!("Failed to parse history file from file");
-                None
-            }
-        }
-    }
-
     pub async fn read_history(&self, is_kaspersky_running: bool) -> Vec<String> {
-        match self.info.session_type {
-            BootstrapSessionType::Local => {
-                self.read_history_for_local_session(is_kaspersky_running)
-                    .await
-            }
-            BootstrapSessionType::WarpifiedRemote => self.read_history_for_remote_session().await,
-        }
+        self.read_history_for_local_session(is_kaspersky_running)
+            .await
     }
 
     pub fn environment_variable_names(&self) -> &HashSet<SmolStr> {
@@ -1321,23 +1091,13 @@ impl Session {
 
     /// Converts the given directory into a [`typed_path::TypedPathBuf`].
     pub fn convert_directory_to_typed_path_buf(&self, pwd: String) -> TypedPathBuf {
-        // We need to determine whether this session requires windows file paths
-        // or unix file paths. This needs to be resilient to warpified ssh. Some examples:
-        // - bash on mac ---> unix
-        // - powershell on linux ---> unix
-        // - powershell on windows ---> windows
-        // - wsl on windows ---> unix
-        // - warpified zsh --> unix
-
-        // If the host architecture is unix, we can infer unix file paths. This would break
-        // if we supported warpifying a powershell-on-windows SSH session.
         if cfg!(unix) {
             return TypedPathBuf::from_unix(pwd);
         }
 
         // We assume that we're on Windows.
         match self.shell_family() {
-            // Cases: WSL, MSYS2, warpified bash
+            // WSL and MSYS2 use POSIX paths.
             ShellFamily::Posix => TypedPathBuf::from_unix(pwd),
             // Cases: powershell sessions
             ShellFamily::PowerShell => TypedPathBuf::from_windows(pwd),
@@ -1388,8 +1148,7 @@ pub mod testing {
                 histfile: None,
                 user: "local:user".to_owned(),
                 hostname: "local:host".to_owned(),
-                session_type: BootstrapSessionType::Local,
-                subshell_info: None,
+                session_type: SessionType::Local,
                 path,
                 editor: None,
                 environment_variable_names: HashSet::new(),
@@ -1398,12 +1157,9 @@ pub mod testing {
                 function_names: HashSet::new(),
                 builtins: HashSet::new(),
                 keywords: Vec::new(),
-                is_legacy_ssh_session: IsLegacySSHSession::No,
                 home_dir: None,
                 host_info: Default::default(),
-                tmux_control_mode: false,
                 wsl_name: None,
-                spawning_session_id: None,
             }
         }
 
@@ -1437,7 +1193,7 @@ pub mod testing {
             self
         }
 
-        pub fn with_session_type(mut self, session_type: BootstrapSessionType) -> Self {
+        pub fn with_session_type(mut self, session_type: SessionType) -> Self {
             self.session_type = session_type;
             self
         }
@@ -1454,14 +1210,6 @@ pub mod testing {
 
         pub fn with_id(mut self, id: impl Into<SessionId>) -> Self {
             self.session_id = id.into();
-            self
-        }
-
-        pub fn with_ssh_socket_path(mut self, socket_path: PathBuf) -> Self {
-            if let BootstrapSessionType::Local = self.session_type {
-                self.session_type = BootstrapSessionType::WarpifiedRemote;
-            }
-            self.is_legacy_ssh_session = IsLegacySSHSession::Yes { socket_path };
             self
         }
 
@@ -1509,29 +1257,25 @@ pub mod testing {
     impl Session {
         pub fn test() -> Self {
             let info = SessionInfo::new_for_test();
-            let session_type = SessionType::from(info.session_type.clone());
             Self {
                 info,
                 external_commands: Default::default(),
                 command_executor: RwLock::new(Arc::new(TestCommandExecutor::default())),
                 load_external_commands_future: Default::default(),
                 command_case_sensitivity: TopLevelCommandCaseSensitivity::CaseSensitive,
-                session_type: Mutex::new(session_type),
             }
         }
 
         pub fn test_remote() -> Self {
             let info = SessionInfo::new_for_test()
-                .with_session_type(BootstrapSessionType::WarpifiedRemote)
+                .with_session_type(SessionType::WarpifiedRemote { host_id: None })
                 .with_shell_type(ShellType::Bash); // We only support UNIX-based remote sessions.
-            let session_type = SessionType::from(info.session_type.clone());
             Self {
                 info,
                 external_commands: Default::default(),
                 command_executor: RwLock::new(Arc::new(TestCommandExecutor::default())),
                 load_external_commands_future: Default::default(),
                 command_case_sensitivity: TopLevelCommandCaseSensitivity::CaseSensitive,
-                session_type: Mutex::new(session_type),
             }
         }
 

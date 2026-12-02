@@ -168,9 +168,6 @@ fn transferred_tab_workspace(
 #[path = "tab_transfer_tests.rs"]
 mod tab_transfer_tests;
 
-#[path = "upload_transfer_tests.rs"]
-mod upload_transfer_tests;
-
 #[cfg(feature = "local_fs")]
 fn open_worktree_sidecar(workspace: &ViewHandle<Workspace>, app: &mut App) {
     workspace.update(app, |workspace, ctx| {

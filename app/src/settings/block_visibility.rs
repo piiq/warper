@@ -21,13 +21,4 @@ define_settings_group!(BlockVisibilitySettings, settings: [
        toml_path: "appearance.blocks.should_show_in_band_command_blocks",
        description: "Whether in-band command blocks are visible in the terminal.",
    },
-   should_show_ssh_block: ShouldShowSSHBlock {
-        type: bool,
-        default: false,
-        supported_platforms: SupportedPlatforms::ALL,
-        sync_to_cloud: SyncToCloud::Never,
-        private: false,
-        toml_path: "appearance.blocks.should_show_ssh_block",
-        description: "Whether the SSH connection block is visible in the terminal.",
-   }
 ]);

@@ -43,7 +43,7 @@ use warpui::notification::NotificationSendError;
 use super::lightbox_view::{LightboxParams, LightboxView, LightboxViewEvent};
 use super::util;
 use super::WorkspaceRegistry;
-use crate::pane_group::{PaneGroup, PaneId, TerminalPaneId};
+use crate::pane_group::{PaneGroup, PaneId};
 use crate::quit_warning::UnsavedStateSummary;
 use crate::search::command_palette::view::NavigationMode;
 use crate::settings::{CLIAgentSettings, CtrlTabBehavior, DefaultSessionMode, InputModeSettings};
@@ -88,8 +88,7 @@ use crate::session_management::{SessionNavigationData, SessionSource};
 use crate::settings::{
     active_theme_kind, respect_system_theme, AccessibilitySettings, AliasExpansionSettings,
     AppEditorSettings, BlockVisibilitySettings, CursorBlink, DebugSettings, FontSettings,
-    GPUSettings, InputSettings, MonospaceFontSize, PaneSettings, SelectionSettings, SshSettings,
-    ThemeSettings,
+    GPUSettings, InputSettings, MonospaceFontSize, PaneSettings, SelectionSettings, ThemeSettings,
 };
 use crate::settings_view::flags;
 use crate::settings_view::keybindings::{KeybindingChangedEvent, KeybindingChangedNotifier};
@@ -108,7 +107,6 @@ use crate::terminal::session_settings::{
     WorkingDirectoryMode,
 };
 use crate::terminal::settings::{SpacingMode, TerminalSettings};
-use crate::terminal::shell::ShellType;
 #[cfg(feature = "local_tty")]
 use crate::terminal::{self, SizeInfo, TerminalView};
 #[cfg(target_os = "macos")]
@@ -206,7 +204,6 @@ use crate::tab::{
     tab_position_id, NewSessionMenuItem, PaneNameMenuTarget, SelectedTabColor, TabBarState,
     TabComponent, TabData, TAB_BAR_BORDER_HEIGHT,
 };
-use crate::terminal::view::ssh_file_upload::FileUploadId;
 use crate::ui_components::icons;
 use crate::workspace::metadata::PaletteSource;
 use lazy_static::lazy_static;
@@ -405,7 +402,6 @@ impl ShowTabBar {
     }
 }
 
-type RemoteUploadId = (TerminalPaneId, FileUploadId);
 type WorkspaceMenuHandles = (
     ViewHandle<Menu<WorkspaceAction>>,
     ViewHandle<Menu<WorkspaceAction>>,
@@ -415,43 +411,6 @@ type WorkspaceMenuHandles = (
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum NewSessionSidecarSelection {
     OpenWorktreeRepo { repo_path: String },
-}
-
-#[derive(Debug, Default)]
-struct FileUploadSessions {
-    /// Maps a local session pane handling a file upload
-    /// to the remote session pane through which the upload was initiated.
-    local_to_remote_map: HashMap<TerminalPaneId, TerminalPaneId>,
-    /// Maps a local pane to the ID of the file upload it is responsible for.
-    local_to_upload_id_map: HashMap<TerminalPaneId, RemoteUploadId>,
-    upload_id_to_local_map: HashMap<RemoteUploadId, TerminalPaneId>,
-}
-
-impl FileUploadSessions {
-    fn transfer_to(&mut self, destination: &mut Self, pane_ids: &HashSet<TerminalPaneId>) {
-        let uploads = self
-            .local_to_upload_id_map
-            .iter()
-            .filter_map(|(&local, &remote_upload)| {
-                (pane_ids.contains(&local) || pane_ids.contains(&remote_upload.0))
-                    .then_some((local, remote_upload))
-            })
-            .collect::<Vec<_>>();
-        for (local, remote_upload) in uploads {
-            self.local_to_remote_map.remove(&local);
-            self.local_to_upload_id_map.remove(&local);
-            self.upload_id_to_local_map.remove(&remote_upload);
-            destination
-                .local_to_remote_map
-                .insert(local, remote_upload.0);
-            destination
-                .local_to_upload_id_map
-                .insert(local, remote_upload);
-            destination
-                .upload_id_to_local_map
-                .insert(remote_upload, local);
-        }
-    }
 }
 
 /// Controls the color palette used for a workspace banner.
@@ -557,7 +516,6 @@ pub struct Workspace {
     user_menu: ViewHandle<Menu<WorkspaceAction>>,
     native_modal: ViewHandle<NativeModal>,
 
-    file_upload_sessions: FileUploadSessions,
     vertical_tabs_panel_open: bool,
     vertical_tabs_panel: VerticalTabsPanelState,
     lightbox_view: Option<ViewHandle<LightboxView>>,
@@ -1034,24 +992,6 @@ impl Workspace {
             group.discard_closed_settings_panes_for_transfer(ctx);
             group.window_transfer_roots(ctx)
         })
-    }
-
-    pub(crate) fn rebind_transferred_file_uploads(
-        &mut self,
-        source_workspace: &ViewHandle<Workspace>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let pane_ids = self.active_tab_pane_group().read(ctx, |group, _| {
-            group
-                .terminal_pane_ids()
-                .filter_map(|id| id.as_terminal_pane_id())
-                .collect()
-        });
-        source_workspace.update(ctx, |source, _| {
-            source
-                .file_upload_sessions
-                .transfer_to(&mut self.file_upload_sessions, &pane_ids);
-        });
     }
 
     pub(crate) fn rebind_transferred_settings_pane(
@@ -1839,7 +1779,6 @@ impl Workspace {
             tab_bar_pinned_by_popup: false,
             user_menu,
             native_modal,
-            file_upload_sessions: Default::default(),
             vertical_tabs_panel_open: false,
             vertical_tabs_panel: Default::default(),
             tab_fixed_width: None,
@@ -5947,128 +5886,6 @@ impl Workspace {
                 source,
                 query,
             } => self.open_palette_action(*mode, *source, query.as_deref(), ctx),
-            pane_group::Event::FileUploadCommand {
-                upload_id,
-                command: _,
-                remote_pane_id,
-                local_pane_id,
-            } => {
-                self.file_upload_sessions
-                    .local_to_remote_map
-                    .insert(*local_pane_id, *remote_pane_id);
-                self.file_upload_sessions
-                    .local_to_upload_id_map
-                    .insert(*local_pane_id, (*remote_pane_id, *upload_id));
-                self.file_upload_sessions
-                    .upload_id_to_local_map
-                    .insert((*remote_pane_id, *upload_id), *local_pane_id);
-            }
-            pane_group::Event::FileUploadPasswordPending { local_pane_id } => {
-                if let Some(remote_pane_id) = self
-                    .file_upload_sessions
-                    .local_to_remote_map
-                    .get(local_pane_id)
-                {
-                    let (_, upload_id) = self
-                        .file_upload_sessions
-                        .local_to_upload_id_map
-                        .get(local_pane_id)
-                        .expect("Local session should map to upload ID");
-
-                    let terminal_view = pane_group.read(ctx, |pane_group, ctx| {
-                        pane_group
-                            .terminal_view_from_pane_id(*remote_pane_id, ctx)
-                            .expect("PaneGroup should find remote pane ID")
-                    });
-                    terminal_view.update(ctx, |terminal_view, ctx| {
-                        terminal_view
-                            .ssh_file_upload()
-                            .update(ctx, |file_upload, ctx| {
-                                file_upload.prompt_for_file_upload_password(*upload_id, ctx);
-                            });
-                    });
-                }
-            }
-            pane_group::Event::FileUploadFinished {
-                local_pane_id,
-                exit_code,
-            } => {
-                if let Some(remote_pane_id) = self
-                    .file_upload_sessions
-                    .local_to_remote_map
-                    .get(local_pane_id)
-                {
-                    let (_, upload_id) = self
-                        .file_upload_sessions
-                        .local_to_upload_id_map
-                        .get(local_pane_id)
-                        .expect("Local session should map to upload ID");
-
-                    let terminal_view = pane_group.read(ctx, |pane_group, ctx| {
-                        pane_group
-                            .terminal_view_from_pane_id(*remote_pane_id, ctx)
-                            .expect("PaneGroup should find remote pane ID")
-                    });
-
-                    terminal_view.update(ctx, |terminal_view, ctx| {
-                        terminal_view
-                            .ssh_file_upload()
-                            .update(ctx, |file_upload, ctx| {
-                                file_upload.file_upload_finished(*upload_id, exit_code, ctx);
-                            });
-                    });
-                }
-            }
-            pane_group::Event::OpenFileUploadSession {
-                remote_pane_id,
-                upload_id,
-            } => {
-                // Find the local pane handling the upload.
-                let local_pane_id = *self
-                    .file_upload_sessions
-                    .upload_id_to_local_map
-                    .get(&(*remote_pane_id, *upload_id))
-                    .expect("Upload ID should map to a local session");
-
-                // Toggle the visibility of the local pane.
-                let local_pane_open = pane_group.update(ctx, |pane_group, ctx| {
-                    pane_group.toggle_pane_visibility_for_job(local_pane_id.into(), ctx)
-                });
-
-                // Inform the remote pane of the state of the local pane.
-                let terminal_view = pane_group.read(ctx, |pane_group, ctx| {
-                    pane_group
-                        .terminal_view_from_pane_id(*remote_pane_id, ctx)
-                        .expect("PaneGroup should find remote pane ID")
-                });
-                terminal_view.update(ctx, |terminal_view, ctx| {
-                    terminal_view
-                        .ssh_file_upload()
-                        .update(ctx, |file_upload, ctx| {
-                            file_upload.local_session_state_changed(
-                                *upload_id,
-                                local_pane_open,
-                                ctx,
-                            );
-                        });
-                });
-            }
-            pane_group::Event::TerminateFileUploadSession {
-                remote_pane_id,
-                upload_id,
-            } => {
-                // Find the local pane handling the upload.
-                let local_pane_id = *self
-                    .file_upload_sessions
-                    .upload_id_to_local_map
-                    .get(&(*remote_pane_id, *upload_id))
-                    .expect("Upload ID should map to a local session");
-
-                // Close the local pane.
-                pane_group.update(ctx, |pane_group, ctx| {
-                    pane_group.close_pane(local_pane_id.into(), ctx);
-                });
-            }
             pane_group::Event::ShowToast {
                 message,
                 flavor,
@@ -6250,32 +6067,15 @@ impl Workspace {
         }
     }
 
-    /// Insert the given command that should open a subshell. And set a flag that we should
-    /// automatically bootstrap AKA "warpify" that subshell if we support it. No-op if there is
-    /// no active terminal session.
-    pub fn insert_subshell_command_and_bootstrap_if_supported(
-        &mut self,
-        command: &str,
-        shell: Option<ShellType>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        self.active_tab_pane_group()
-            .update(ctx, |pane_group_view, pane_group_ctx| {
-                pane_group_view
-                    .active_session_view(pane_group_ctx)
-                    .map(|terminal_view_handle| {
-                        terminal_view_handle.update(
-                            pane_group_ctx,
-                            |terminal_view, terminal_view_ctx| {
-                                terminal_view.insert_subshell_command_and_bootstrap_if_supported(
-                                    command,
-                                    shell,
-                                    terminal_view_ctx,
-                                );
-                            },
-                        )
-                    })
-            });
+    /// Prepare a command in the active terminal's input editor.
+    pub fn prepare_command(&mut self, command: &str, ctx: &mut ViewContext<Self>) {
+        if let Some(terminal) = self
+            .active_tab_pane_group()
+            .as_ref(ctx)
+            .active_session_view(ctx)
+        {
+            terminal.update(ctx, |terminal, ctx| terminal.prepare_command(command, ctx));
+        }
     }
 
     /// Update the active session model state.
@@ -6764,9 +6564,7 @@ impl Workspace {
         use crate::terminal::view::plugin_instructions_block::{
             PluginInstructionsBlock, PluginInstructionsBlockEvent,
         };
-        use crate::terminal::view::rich_content::{
-            RichContentInsertionPosition, RichContentMetadata,
-        };
+        use crate::terminal::view::rich_content::RichContentInsertionPosition;
 
         let Some(manager) = plugin_manager_for(agent) else {
             return;
@@ -6782,11 +6580,6 @@ impl Workspace {
             .active_tab_pane_group()
             .as_ref(ctx)
             .active_session_view(ctx);
-
-        let is_remote_session = active_view
-            .as_ref()
-            .and_then(|view| view.as_ref(ctx).active_session_is_local(ctx))
-            .is_some_and(|is_local| !is_local);
 
         let custom_command_prefix = active_view.and_then(|view| {
             CLIAgentSessionsModel::as_ref(ctx)
@@ -6809,7 +6602,6 @@ impl Workspace {
                             instructions,
                             agent,
                             custom_command_prefix,
-                            is_remote_session,
                             ctx,
                         )
                     });
@@ -6821,7 +6613,6 @@ impl Workspace {
                     view.insert_rich_content(
                         Some(RichContentType::PluginInstructionsBlock),
                         block,
-                        Some(RichContentMetadata::PluginInstructionsBlock),
                         RichContentInsertionPosition::Append {
                             insert_below_long_running_block: false,
                         },
@@ -8447,7 +8238,6 @@ impl Workspace {
         let reporting_setings = AltScreenReporting::as_ref(app);
         let general_settings = GeneralSettings::as_ref(app);
         let theme_settings = ThemeSettings::as_ref(app);
-        let ssh_settings = SshSettings::as_ref(app);
         let terminal_settings = TerminalSettings::as_ref(app);
         let pane_settings = PaneSettings::as_ref(app);
         let keys_settings = KeysSettings::as_ref(app);
@@ -8489,11 +8279,6 @@ impl Workspace {
             .same_line_prompt_enabled()
         {
             context.set.insert(flags::WARP_SAME_LINE_PROMPT_FLAG);
-        }
-
-        if *ssh_settings.enable_legacy_ssh_wrapper.value() {
-            #[allow(deprecated)]
-            context.set.insert(flags::LEGACY_SSH_WRAPPER_CONTEXT_FLAG);
         }
 
         if keys_settings.extra_meta_keys.left_alt {

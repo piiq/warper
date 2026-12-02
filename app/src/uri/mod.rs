@@ -1,5 +1,3 @@
-mod docker;
-
 use crate::root_view::open_new_window_get_handles;
 use crate::workspace::Workspace;
 use crate::{view_components::DismissibleToast, workspace::ToastStack};
@@ -14,8 +12,6 @@ use warpui::notification::UserNotification;
 use warpui::{platform::TerminationMode, SingletonEntity as _};
 
 use warpui::{AppContext, WindowId};
-
-use self::docker::open_docker_container;
 
 const DESKTOP_REDIRECT_URI_PATH: &str = "/desktop_redirect";
 
@@ -227,7 +223,6 @@ fn parse_tab_path(url: &Url) -> Option<PathBuf> {
 enum Action {
     NewTab,
     NewWindow,
-    Docker,
 }
 
 impl Action {
@@ -235,7 +230,6 @@ impl Action {
         match url.path() {
             "/new_tab" => Ok(Self::NewTab),
             "/new_window" => Ok(Self::NewWindow),
-            "/docker/open_subshell" => Ok(Self::Docker),
             _ => Err(anyhow!(
                 "Received \"action\" intent with unexpected action: {}",
                 url.path()
@@ -259,19 +253,6 @@ impl Action {
                 };
                 open_file(window_id, path, ctx);
             }
-            Action::Docker => {
-                if let Err(err) = open_docker_container(url, ctx) {
-                    if let Some(window_id) = primary_window_id {
-                        ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
-                            let toast =
-                                DismissibleToast::error("Custom URI is invalid.".to_owned());
-                            toast_stack.add_ephemeral_toast(toast, window_id, ctx);
-                        });
-                    }
-
-                    log::warn!("error opening docker container: {err}");
-                }
-            }
         }
     }
 
@@ -280,7 +261,6 @@ impl Action {
     fn window_behavior_hint(&self) -> WindowBehaviorHint {
         use WindowBehaviorHint as W;
         match self {
-            Self::Docker => W::default(),
             Self::NewTab => W::ShowPrimaryWindow(WindowActivationFallbackBehavior::Notify {
                 title: "New tab created".to_owned(),
                 description: "Go to Warper to see your new tab.".to_owned(),

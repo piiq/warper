@@ -324,7 +324,7 @@ impl CLIAgentSettings {
             .set_value(ToolbarCommandMap::new(map), ctx));
     }
 
-    /// Whether the plugin install chip was dismissed for the given agent/host.
+    /// Whether the plugin install chip was dismissed for the given agent.
     pub fn is_plugin_install_chip_dismissed(&self, key: &str) -> bool {
         self.plugin_install_chip_dismissed_map
             .get(key)
@@ -332,7 +332,7 @@ impl CLIAgentSettings {
             .unwrap_or(false)
     }
 
-    /// Mark the plugin install chip as dismissed for the given agent/host.
+    /// Mark the plugin install chip as dismissed for the given agent.
     pub fn dismiss_plugin_install_chip(&mut self, key: &str, ctx: &mut ModelContext<Self>) {
         let mut map = self.plugin_install_chip_dismissed_map.clone();
         map.insert(key.to_owned(), true);
@@ -340,7 +340,7 @@ impl CLIAgentSettings {
     }
 
     /// Returns the minimum plugin version for which the update chip was dismissed
-    /// for the given agent/host, or an empty string if not dismissed.
+    /// for the given agent, or an empty string if not dismissed.
     pub fn plugin_update_chip_dismissed_version(&self, key: &str) -> &str {
         self.plugin_update_chip_dismissed_for_version_map
             .get(key)
@@ -348,7 +348,7 @@ impl CLIAgentSettings {
             .unwrap_or("")
     }
 
-    /// Record that the user dismissed the update chip for the given agent/host at
+    /// Record that the user dismissed the update chip for the given agent at
     /// the specified minimum version.
     pub fn dismiss_plugin_update_chip(
         &mut self,

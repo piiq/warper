@@ -88,36 +88,6 @@ pub fn time24_with_seconds(_: &GeneratorContext) -> Option<ChipValue> {
     Some(ChipValue::Text(Local::now().format("%H:%M:%S").to_string()))
 }
 
-/// Generator function for SSH session chip.
-pub fn ssh_session(ctx: &GeneratorContext) -> Option<ChipValue> {
-    let session = ctx.active_session?;
-    if session.is_legacy_ssh_session()
-        || matches!(
-            session.session_type(),
-            crate::terminal::model::session::SessionType::WarpifiedRemote { .. }
-        )
-    {
-        let user = session.user();
-        Some(ChipValue::Text(format!("{}@{}", user, session.hostname())))
-    } else {
-        None
-    }
-}
-
-/// Generator function for Subshell session chip.
-pub fn subshell(ctx: &GeneratorContext) -> Option<ChipValue> {
-    let session = ctx.active_session?;
-    let subshell_info = session.subshell_info().as_ref()?;
-
-    let session_type = subshell_info
-        .spawning_command
-        .split_whitespace()
-        .next()
-        .unwrap_or("subshell")
-        .to_string();
-    Some(ChipValue::Text(session_type))
-}
-
 /// Generator function that shows the current Git branch.
 pub fn shell_git_branch() -> ShellCommandGenerator {
     // Note this command must stay in sync with how PrecmdValue::git_branch is generated in the

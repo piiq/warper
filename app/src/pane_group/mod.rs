@@ -31,7 +31,6 @@ use serde::{Deserialize, Serialize};
 
 use typed_path::TypedPath;
 use uuid::Uuid;
-use warp_core::command::ExitCode;
 use warp_core::context_flag::ContextFlag;
 use warp_util::path::convert_wsl_to_windows_host_path;
 #[cfg(feature = "local_fs")]
@@ -70,7 +69,6 @@ use crate::terminal::general_settings::{GeneralSettings, GeneralSettingsChangedE
 use crate::terminal::local_tty;
 use crate::terminal::session_settings::NewSessionSource;
 use crate::terminal::session_settings::SessionSettings;
-use crate::terminal::view::ssh_file_upload::FileUploadId;
 use crate::terminal::view::{BlockNotification, ExecuteCommandEvent, SyncEvent, TerminalViewState};
 use crate::terminal::ShellLaunchData;
 use crate::workspace::metadata::PaletteSource;
@@ -431,31 +429,6 @@ pub enum Event {
         mode: PaletteMode,
         source: PaletteSource,
         query: Option<String>,
-    },
-    /// A terminal pane SSHed into a remote host has initiated a file upload
-    /// using a local session.
-    FileUploadCommand {
-        upload_id: FileUploadId,
-        command: String,
-        remote_pane_id: TerminalPaneId,
-        local_pane_id: TerminalPaneId,
-    },
-    /// A local terminal pane managing a file upload is requesting a password.
-    FileUploadPasswordPending {
-        local_pane_id: TerminalPaneId,
-    },
-    /// A local terminal pane managing a file upload has completed its task.
-    FileUploadFinished {
-        local_pane_id: TerminalPaneId,
-        exit_code: ExitCode,
-    },
-    OpenFileUploadSession {
-        remote_pane_id: TerminalPaneId,
-        upload_id: FileUploadId,
-    },
-    TerminateFileUploadSession {
-        remote_pane_id: TerminalPaneId,
-        upload_id: FileUploadId,
     },
     ShowToast {
         message: String,
@@ -1775,7 +1748,7 @@ impl PaneGroup {
     }
 
     /// Gets the pane ID for the pane at `pane_index`, if any.
-    /// Only considers visible panes (excludes panes hidden for close, move, job, etc.).
+    /// Only considers visible panes (excludes panes hidden for close or move.).
     pub fn pane_id_from_index(&self, pane_index: usize) -> Option<PaneId> {
         self.panes.visible_pane_ids().get(pane_index).copied()
     }
@@ -1798,7 +1771,7 @@ impl PaneGroup {
     }
 
     /// Find the ID of the pane at an index (going left to right, top to bottom).
-    /// Only considers visible panes (excludes panes hidden for close, move, job, etc.).
+    /// Only considers visible panes (excludes panes hidden for close or move.).
     pub fn pane_id_by_index(&self, pane_index: usize) -> Option<PaneId> {
         self.panes.visible_pane_ids().get(pane_index).copied()
     }
@@ -2315,41 +2288,6 @@ impl PaneGroup {
         ctx.notify();
         ctx.emit(Event::TerminalViewStateChanged);
         ctx.emit(Event::AppStateChanged);
-    }
-
-    /// Hide a pane for the purposes of running some hidden work. For example, uploading a file to a
-    /// remote session.
-    pub fn hide_pane_for_job(&mut self, id: PaneId, ctx: &mut ViewContext<Self>) {
-        self.panes.hide_pane_for_job(id);
-
-        ctx.notify();
-        ctx.emit(Event::TerminalViewStateChanged);
-        ctx.emit(Event::AppStateChanged);
-    }
-
-    /// Show a pane that was running some job. Undoes `PaneGroup::hide_pane_for_job`.
-    pub fn show_pane_for_job(&mut self, id: PaneId, ctx: &mut ViewContext<Self>) {
-        self.panes.show_pane_for_job(id);
-
-        ctx.notify();
-        ctx.emit(Event::TerminalViewStateChanged);
-        ctx.emit(Event::AppStateChanged);
-    }
-
-    /// Toggles the visibility of a pane running some job and returns its new state:
-    /// `true` if the pane is now visible, and `false` if it's now hidden.
-    pub fn toggle_pane_visibility_for_job(
-        &mut self,
-        id: PaneId,
-        ctx: &mut ViewContext<Self>,
-    ) -> bool {
-        let pane_open = self.panes.toggle_pane_visibility_for_job(id);
-
-        ctx.notify();
-        ctx.emit(Event::TerminalViewStateChanged);
-        ctx.emit(Event::AppStateChanged);
-
-        pane_open
     }
 
     /// Hide a pane for close/undo functionality without removing it from the tree.

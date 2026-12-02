@@ -91,10 +91,6 @@ pub struct CLIAgentSession {
     /// The plugin version reported by the `SessionStart` event.
     /// `None` if the plugin predates version reporting or hasn't connected yet.
     pub plugin_version: Option<String>,
-    /// `None` when the session is local.
-    /// `Some("user@hostname")` when running over SSH (warpified or legacy).
-    /// Used as a key for per-host plugin install failure tracking.
-    pub remote_host: Option<String>,
     /// Draft text saved from the rich input composer when it was closed.
     /// Restored into the editor when the composer is reopened.
     pub draft_text: Option<String>,
@@ -105,10 +101,6 @@ pub struct CLIAgentSession {
 }
 
 impl CLIAgentSession {
-    pub fn is_remote(&self) -> bool {
-        self.remote_host.is_some()
-    }
-
     /// Applies an event to this session, updating context and status.
     /// Returns the new status if it changed, or `None` if the event was irrelevant.
     fn apply_event(&mut self, event: &CLIAgentEvent) -> Option<CLIAgentSessionStatus> {
@@ -235,9 +227,9 @@ impl CLIAgentSessionsModelEvent {
 /// Singleton model that tracks pane-scoped CLI agent state and plugin-enriched session context.
 pub struct CLIAgentSessionsModel {
     sessions: HashMap<EntityId, CLIAgentSession>,
-    /// Tracks (agent, remote_host) pairs where an auto plugin operation (install or update) has failed.
+    /// Agents whose automatic plugin installation or update has failed.
     /// Shared across all views so failure in one tab is reflected everywhere.
-    plugin_auto_failures: HashSet<(CLIAgent, Option<String>)>,
+    plugin_auto_failures: HashSet<CLIAgent>,
 }
 
 impl Entity for CLIAgentSessionsModel {
@@ -284,7 +276,6 @@ impl CLIAgentSessionsModel {
         project: Option<String>,
         session_id: Option<String>,
         plugin_version: Option<String>,
-        remote_host: Option<String>,
         should_auto_toggle_input: bool,
         listener: ModelHandle<CLIAgentSessionListener>,
         ctx: &mut ModelContext<Self>,
@@ -298,7 +289,6 @@ impl CLIAgentSessionsModel {
             session.status = CLIAgentSessionStatus::InProgress;
             session.listener = Some(listener);
             session.plugin_version = plugin_version;
-            session.remote_host = remote_host;
             session.should_auto_toggle_input = should_auto_toggle_input;
             session.session_context.cwd = cwd.or(session.session_context.cwd.take());
             session.session_context.project = project.or(session.session_context.project.take());
@@ -322,7 +312,6 @@ impl CLIAgentSessionsModel {
                 should_auto_toggle_input,
                 listener: Some(listener),
                 plugin_version,
-                remote_host,
                 draft_text: None,
                 custom_command_prefix: None,
             },
@@ -443,10 +432,9 @@ impl CLIAgentSessionsModel {
         });
     }
 
-    /// Records that an auto plugin operation (install or update) failed for the given agent/host.
-    /// `remote_host` is `None` for local sessions, `Some("user@hostname")` for remote.
-    pub fn record_plugin_auto_failure(&mut self, agent: CLIAgent, remote_host: Option<String>) {
-        self.plugin_auto_failures.insert((agent, remote_host));
+    /// Records that an auto plugin operation (install or update) failed for the given agent.
+    pub fn record_plugin_auto_failure(&mut self, agent: CLIAgent) {
+        self.plugin_auto_failures.insert(agent);
     }
 
     /// Saves draft text from the rich input composer for the given terminal.
@@ -475,10 +463,9 @@ impl CLIAgentSessionsModel {
             .and_then(|s| s.draft_text.take())
     }
 
-    /// Whether an auto plugin operation has previously failed for this agent on this host.
-    pub fn has_plugin_auto_failed(&self, agent: CLIAgent, remote_host: &Option<String>) -> bool {
-        self.plugin_auto_failures
-            .contains(&(agent, remote_host.clone()))
+    /// Whether an auto plugin operation has previously failed for this agent.
+    pub fn has_plugin_auto_failed(&self, agent: CLIAgent) -> bool {
+        self.plugin_auto_failures.contains(&agent)
     }
 }
 

@@ -7,7 +7,6 @@ use warp_terminal::model::grid::CellType;
 use warpui::{
     text::{IsRect, SelectionType},
     units::{IntoLines as _, Lines},
-    AppContext, EntityId, ViewAsRef as _,
 };
 
 use crate::terminal::{
@@ -18,13 +17,10 @@ use crate::terminal::{
         selection::{ExpandedSelectionRange, Selection, SelectionDirection},
         terminal_model::{BlockIndex, WithinBlock},
     },
-    warpify::success_block::WarpifySuccessBlock,
     GridType,
 };
 
-use super::{
-    BlockHeight, BlockHeightItem, BlockHeightSummary, BlockList, BlockListPoint, RichContentItem,
-};
+use super::{BlockHeight, BlockHeightItem, BlockHeightSummary, BlockList, BlockListPoint};
 
 /// A selection that can span multiple blocks (and thus grids). Here row is the number of lines from
 /// the top of all blocks.
@@ -128,45 +124,44 @@ impl BlockListSelection {
 
         // Determine whether it is in the command grid, output grid or none of them.
         let block = block_list.block_at(block_index)?;
-        let (point, grid_type) =
-            match block.find(block_list_point.row - block_heights_cursor.start().height) {
-                BlockSection::BlockBanner | BlockSection::PaddingTop if block.honor_ps1() => {
-                    (Point::new(0, 0), GridType::Prompt)
-                }
-                BlockSection::BlockBanner
-                | BlockSection::PaddingTop
-                | BlockSection::CommandPaddingTop => (Point::new(0, 0), GridType::PromptAndCommand),
-                BlockSection::PromptAndCommandGrid(row) => (
-                    Point::new(row, block_list_point.column),
-                    GridType::PromptAndCommand,
+        let (point, grid_type) = match block
+            .find(block_list_point.row - block_heights_cursor.start().height)
+        {
+            BlockSection::PaddingTop if block.honor_ps1() => (Point::new(0, 0), GridType::Prompt),
+            BlockSection::PaddingTop | BlockSection::CommandPaddingTop => {
+                (Point::new(0, 0), GridType::PromptAndCommand)
+            }
+            BlockSection::PromptAndCommandGrid(row) => (
+                Point::new(row, block_list_point.column),
+                GridType::PromptAndCommand,
+            ),
+            BlockSection::PaddingMiddle => (
+                Point::new(
+                    block.prompt_and_command_number_of_rows().saturating_sub(1),
+                    block_list.size().columns().saturating_sub(1),
                 ),
-                BlockSection::PaddingMiddle => (
-                    Point::new(
-                        block.prompt_and_command_number_of_rows().saturating_sub(1),
-                        block_list.size().columns().saturating_sub(1),
-                    ),
-                    GridType::PromptAndCommand,
+                GridType::PromptAndCommand,
+            ),
+            BlockSection::PaddingBottom if block.output_grid().is_empty() => (
+                Point::new(
+                    block.prompt_and_command_number_of_rows().saturating_sub(1),
+                    block_list.size().columns().saturating_sub(1),
                 ),
-                BlockSection::PaddingBottom if block.output_grid().is_empty() => (
-                    Point::new(
-                        block.prompt_and_command_number_of_rows().saturating_sub(1),
-                        block_list.size().columns().saturating_sub(1),
-                    ),
-                    GridType::PromptAndCommand,
-                ),
-                BlockSection::OutputGrid(row) => {
-                    (Point::new(row, block_list_point.column), GridType::Output)
-                }
-                BlockSection::PaddingBottom
-                | BlockSection::EndOfBlock
-                | BlockSection::NotContained => (
+                GridType::PromptAndCommand,
+            ),
+            BlockSection::OutputGrid(row) => {
+                (Point::new(row, block_list_point.column), GridType::Output)
+            }
+            BlockSection::PaddingBottom | BlockSection::EndOfBlock | BlockSection::NotContained => {
+                (
                     Point::new(
                         block.output_grid().len_displayed().saturating_sub(1),
                         block_list_point.column,
                     ),
                     GridType::Output,
-                ),
-            };
+                )
+            }
+        };
 
         Some(WithinBlock::new(point, block_index, grid_type))
     }
@@ -882,7 +877,6 @@ impl BlockList {
         &self,
         semantic_selection: &SemanticSelection,
         inverted_blocklist: bool,
-        app: &AppContext,
     ) -> Option<String> {
         match self.expand_selection(semantic_selection, inverted_blocklist) {
             Some(ExpandedSelectionRange::Regular { start, end, .. }) => {
@@ -941,24 +935,10 @@ impl BlockList {
                                     .push(command_block.bounds_to_string(start_point, end_point));
                             }
                         }
-                        BlockHeightItem::RichContent(RichContentItem { view_id, .. }) => {
-                            if let Some(active_window_id) = app.windows().active_window() {
-                                if let Some(ssh_block) = app
-                                    .view_with_id::<WarpifySuccessBlock>(active_window_id, *view_id)
-                                {
-                                    let warpify_success_block = app.view(&ssh_block);
-                                    if let Some(selected_text) =
-                                        warpify_success_block.selected_text()
-                                    {
-                                        selected_texts.push(selected_text);
-                                    }
-                                }
-                            }
-                        }
-                        BlockHeightItem::Gap(_)
+                        BlockHeightItem::RichContent(_)
+                        | BlockHeightItem::Gap(_)
                         | BlockHeightItem::RestoredBlockSeparator { .. }
-                        | BlockHeightItem::InlineBanner { .. }
-                        | BlockHeightItem::SubshellSeparator { .. } => {}
+                        | BlockHeightItem::InlineBanner { .. } => {}
                     }
 
                     selection_start_cursor.next();
@@ -985,32 +965,7 @@ impl BlockList {
 
                 Some(selected_texts.join("\n"))
             }
-            None => {
-                // Check if there are rich content blocks in the selection. This is to cover
-                // an edge case when selection only spans rich content blocks, expand_selection
-                // will return None.
-                let ids = self.rich_content_blocks_in_selection();
-
-                if ids.is_empty() {
-                    return None;
-                }
-
-                let mut selected_texts = vec![];
-                for view_id in ids {
-                    if let Some(active_window_id) = app.windows().active_window() {
-                        if let Some(ssh_block) =
-                            app.view_with_id::<WarpifySuccessBlock>(active_window_id, view_id)
-                        {
-                            let warpify_success_block = app.view(&ssh_block);
-                            if let Some(selected_text) = warpify_success_block.selected_text() {
-                                selected_texts.push(selected_text);
-                            }
-                        }
-                    }
-                }
-
-                Some(selected_texts.join("\n"))
-            }
+            None => None,
         }
     }
 
@@ -1022,7 +977,6 @@ impl BlockList {
     ) -> bool {
         self.renderable_selection(semantic_selection, inverted_blocklist)
             .is_some()
-            || !self.rich_content_blocks_in_selection().is_empty()
     }
 
     pub(super) fn update_selection_after_height_change(&mut self) {
@@ -1119,42 +1073,6 @@ impl BlockList {
         self.selection = Some(value);
         self.event_proxy
             .send_terminal_event(TerminalEvent::TextSelectionChanged);
-    }
-
-    /// Return the list of corresponding rich content block view ids contained in the active
-    /// text selection.
-    fn rich_content_blocks_in_selection(&self) -> Vec<EntityId> {
-        let Some(original_selection) = self.selection.as_ref() else {
-            return vec![];
-        };
-        let mut top_row = original_selection.head.point.row;
-        let mut bottom_row = original_selection.tail.point.row;
-
-        // Ensure that top_row is always above bottom_row so we can loop based on block heights.
-        if original_selection.tail.point.row < original_selection.head.point.row {
-            top_row = original_selection.tail.point.row;
-            bottom_row = original_selection.head.point.row;
-        }
-
-        let mut rich_block_view_ids = vec![];
-
-        let mut selection_start_cursor = self
-            .block_heights()
-            .cursor::<BlockHeight, BlockHeightSummary>();
-        selection_start_cursor.seek(&BlockHeight::from(top_row), SeekBias::Right);
-        while let Some(item) = selection_start_cursor.item() {
-            if let BlockHeightItem::RichContent(RichContentItem { view_id, .. }) = item {
-                rich_block_view_ids.push(*view_id);
-            }
-
-            // We reached the bottom row. We could break now.
-            if selection_start_cursor.end_seek_position().into_lines() >= bottom_row {
-                break;
-            }
-            selection_start_cursor.next();
-        }
-
-        rich_block_view_ids
     }
 
     /// Converts the underlying selection into a pair of ordered WithinBlock<Point>s

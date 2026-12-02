@@ -1,5 +1,4 @@
 mod action;
-mod block_banner;
 mod bookmarks;
 pub mod init;
 pub mod inline_banner;
@@ -9,7 +8,6 @@ mod pane_impl;
 pub(crate) mod plugin_instructions_block;
 pub mod rich_content;
 mod shell_terminated_banner;
-pub mod ssh_file_upload;
 mod tab_metadata;
 #[cfg(any(test, feature = "integration_tests"))]
 mod testing;
@@ -22,9 +20,7 @@ use std::ops::Deref as _;
 
 use crate::terminal::cli_agent_toolbar::toolbar_item::AgentToolbarItemKind;
 
-pub use crate::terminal::view::rich_content::{
-    RichContent, RichContentInsertionPosition, RichContentMetadata,
-};
+pub use crate::terminal::view::rich_content::{RichContent, RichContentInsertionPosition};
 
 use use_agent_footer::UseAgentToolbar;
 
@@ -53,19 +49,16 @@ use crate::terminal::cli_agent_sessions::{
 };
 pub use action::TerminalAction;
 
-pub use block_banner::{WithinBlockBanner, BLOCK_BANNER_HEIGHT};
 pub use init::{init, CANCEL_COMMAND_KEYBINDING};
 use init::{INPUT_BOX_VISIBLE_KEY, TOGGLE_BLOCK_FILTER_KEYBINDING};
 use inline_banner::{
     render_alias_expansion_banner, render_inline_notifications_discovery_banner,
-    render_inline_notifications_error_banner, render_inline_ssh_wrapper_banner,
-    render_shell_process_terminated_banner, render_vim_mode_banner, AliasExpansionBanner,
-    AliasExpansionBannerAction, SSHBannerAction, SSHBannerState, VimModeBannerAction,
+    render_inline_notifications_error_banner, render_shell_process_terminated_banner,
+    render_vim_mode_banner, AliasExpansionBanner, AliasExpansionBannerAction, VimModeBannerAction,
 };
 pub use inline_banner::{NotificationsDiscoveryBannerAction, NotificationsErrorBannerAction};
 #[cfg(feature = "local_fs")]
 use repo_metadata::repositories::{DetectedRepositories, RepoDetectionSource};
-use ssh_file_upload::{FileUpload, FileUploadEvent};
 use warpui::elements::ChildView;
 use warpui::fonts::Properties;
 use warpui::{ViewHandle, WeakModelHandle};
@@ -117,10 +110,6 @@ use crate::terminal::session_settings::{
     SessionSettingsChangedEvent, DEFAULT_THRESHOLD_FOR_LONG_RUNNING_NOTIFICATION,
 };
 use crate::terminal::settings::{TerminalSettings, TerminalSettingsChangedEvent};
-use crate::terminal::ssh::ssh_detection::SshInteractiveSessionDetected;
-use crate::terminal::warpify::{
-    render::render_subshell_separator, settings::WarpifySettings, SubshellSource,
-};
 use crate::terminal::ShellLaunchData;
 use crate::terminal::{element_size_at_last_frame, HistoryEntry};
 use crate::terminal::{height_in_range_approx, heights_approx_gt, SizeUpdate};
@@ -166,7 +155,6 @@ use std::hash::Hash;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::str::FromStr;
 use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -240,7 +228,6 @@ use crate::terminal::block_list_element::{
 };
 use crate::terminal::block_list_viewport::AutoscrollBehavior;
 use crate::terminal::block_list_viewport::{InputMode, ScrollPosition, ViewportState};
-use crate::terminal::bootstrap::init_subshell_command;
 use crate::terminal::event::TerminalMode;
 use crate::terminal::event::UserBlockCompleted;
 use crate::terminal::find::{BlockGridMatch, BlockListMatch, TerminalFindModel};
@@ -255,7 +242,7 @@ use crate::terminal::model::grid::grid_handler::{FragmentBoundary, TermMode};
 use crate::terminal::model::index::{Point, Side};
 use crate::terminal::model::mouse::MouseState;
 use crate::terminal::model::selection::{SelectAction, SelectionDirection};
-use crate::terminal::model::session::{BootstrapSessionType, Sessions, SessionsEvent};
+use crate::terminal::model::session::{Sessions, SessionsEvent};
 use crate::terminal::model::terminal_model::{BlockIndex, TerminalInputState};
 use crate::terminal::model::terminal_model::{
     BlockSelectionCardinality, SelectedBlocks, WithinModel,
@@ -268,7 +255,6 @@ use crate::terminal::view::inline_banner::{
     AliasExpansionBannerState, NotificationsDiscoveryBannerState, NotificationsErrorBannerState,
     VimModeBannerState,
 };
-use crate::terminal::view::ssh_file_upload::FileUploadId;
 use crate::terminal::waterfall_gap_element::WaterfallGapElement;
 use crate::terminal::ShellHost;
 use crate::terminal::{
@@ -289,63 +275,31 @@ use warpui::text::SelectionType;
 use self::link_detection::HighlightedLinkOption;
 use super::available_shells::AvailableShell;
 use super::block_list_viewport::FindMatchScrollLocation;
-use super::event::SshLoginStatus;
 use super::find::FindOptions;
-use super::model::ansi::{SystemDetails, WarpificationUnavailableReason};
 use super::model::block::{BlockSection, LONG_RUNNING_COMMAND_DURATION_MS};
 use super::model::completions::ShellCompletion;
-use super::model::rich_content::RichContentType;
 
 use super::model::selection::ExpandedSelectionRange;
 use super::model::session::SessionBootstrappedEvent;
 use super::settings::AltScreenPaddingMode;
-use super::ssh::error::{SshErrorBlock, SshErrorBlockEvent, SSH_ERROR_BLOCK_VISIBLE_KEY};
-use super::ssh::install_tmux::{
-    install_root_tmux_script, install_tmux_script, SshInstallTmuxBlock, SshInstallTmuxBlockEvent,
-    SshKeyEvent, TmuxInstallMethod,
-};
-use super::ssh::root_access::RootAccess;
-use super::ssh::ssh_detection::evaluate_warpify_ssh_host;
-use super::ssh::util::{
-    convert_script_to_one_line, parse_interactive_ssh_command, InteractiveSshCommand,
-    SshWarpifyCommand,
-};
-use super::ssh::warpify::{
-    begin_warpify_ssh_session_command, warpify_ssh_session_command, SshWarpifyBlock,
-    SshWarpifyBlockEvent,
-};
-use super::ssh::SSH_WARPIFY_TIMEOUT_DURATION;
-use super::warpify::success_block::{WarpifySuccessBlock, WarpifySuccessBlockEvent};
-use super::warpify::trigger_state::{SshBlockState, WarpifyState};
-use super::warpify::WarpificationSource;
 use super::GridType;
 use crate::menu::{Event as MenuEvent, Menu, MenuItem, MenuItemFields};
 use crate::terminal::links::should_directly_open_link;
-use crate::terminal::model_events::{AnsiHandlerEvent, ModelEvent, ModelEventDispatcher};
+use crate::terminal::model_events::{ModelEvent, ModelEventDispatcher};
 use crate::terminal::{block_list_element::BlockListMenuSource, prompt};
 use crate::terminal::{color, History, SizeInfo};
 use crate::terminal::{color::List, model::block::LONG_RUNNING_BOTTOM_PADDING_LINES};
 use crate::terminal::{event::AfterBlockCompletedEvent, event::BlockLatencyData, event::BlockType};
 use crate::throttle::throttle;
 use crate::util::color::darken;
-use action::RememberForWarpification;
-use block_banner::{render_warpification_banner, WarpificationMode, WarpifyBannerState};
 use bookmarks::render_floating_block_snapshot;
 use command_corrections::rules::generic::history::History as CommandCorrectionsHistoryRule;
-
-use warp_core::command::ExitCode;
 
 lazy_static! {
     // A set of commands that perform minimal work that we use as a baseline to measure the latency of blocks.
     // Note that while the empty command doesn't invoke pre-exec, it still does get a newline from
     // the shell, and runs precmd.
     static ref BASELINE_COMMANDS: HashSet<&'static str> = HashSet::from(["", "pwd", "whoami", "cd"]);
-
-    // A regex to detect a class of error strings indicating the ControlMaster connection is
-    // broken.
-    pub static ref CONTROL_MASTER_ERROR_REGEX: regex::Regex =
-        regex::Regex::new(r"(?m)^channel (\d)+: open failed:")
-        .expect("The regex should compile");
 
     /// A regex to detect Unix- or Windows-style line feeds in text.
     pub static ref LINEFEED_REGEX: Regex = Regex::new("\r?\n").expect("should not fail to compile regex");
@@ -358,22 +312,6 @@ lazy_static! {
     static ref JUMP_TO_BOTTOM_OF_BLOCK_CORNER_RADIUS_PX: Pixels = (4.).into_pixels();
     static ref JUMP_TO_BOTTOM_OF_BLOCK_TOOLTIP_OFFSET_Y_PX: Pixels = (-5.).into_pixels();
 
-
-    static ref SUBSHELL_BANNER_DELAY_DURATION: Duration = if cfg!(feature = "integration_tests") {
-        Duration::from_secs(0)
-    } else {
-        Duration::from_secs(1)
-    };
-
-    /// The delay between receiving the RC file snippet for subshell bootstrap and writing the
-    /// subshell InitShell command to the PTY.
-    ///
-    /// This is necessary because some subshells may execute initialization commands (for example,
-    /// `poetry shell` executes a command that sources the project's python virtualenv), and we
-    /// want to submit the InitShell command _after_ those commands have finished execution.
-    ///
-    /// This is purely a heuristic and may be subject to change based on user reports.
-    static ref TRIGGER_RC_FILE_SUBSHELL_BOOTSTRAP_DELAY: Duration = Duration::from_millis(100);
 
     static ref DEFAULT_IGNORED_RULES_FOR_COMMAND_CORRECTIONS: [CommandCorrectionsRuleId; 1] = [
         CommandCorrectionsHistoryRule.id()
@@ -426,9 +364,6 @@ const KNOWN_ISSUES_URL: &str = links::USER_DOCS_URL;
 /// Link to supported custom prompts.
 const PROMPT_COMPATIBILITY_URL: &str = links::USER_DOCS_URL;
 
-/// Link to troubleshooting steps for ControlMaster errors.
-const CONTROLMASTER_ISSUES_URL: &str = links::USER_DOCS_URL;
-
 /// Link to instructions on how to update p10k.
 const P10K_UPDATE_INSTRUCTIONS_URL: &str =
     "https://github.com/romkatv/powerlevel10k#how-do-i-update-powerlevel10k";
@@ -458,11 +393,6 @@ enum Osc52ClipboardBlockedType {
 
 /// Key used in user defaults to save whether the user has seen the banner.
 pub const ALIAS_EXPANSION_BANNER_SEEN_KEY: &str = "AliasExpansionBannerSeen";
-
-/// Delay between receiving preexec hook for a command we want to auto-warpify
-/// and triggering the warpification (subshell bootstrapping).
-/// Reached this number after experimenting with different values to find a reliable delay.
-const AUTO_WARPIFY_DELAY: u64 = 1000;
 
 /// Binding names to be customized if the user indicates they prefer
 /// Emacs-style keybindings instead of IDE-style keybindings.
@@ -500,17 +430,6 @@ lazy_static! {
     } else {
         20.
     };
-}
-
-#[derive(Default)]
-pub struct ControlMasterErrorBannerState {
-    /// Whether or not the control master error banner is currently visible to
-    /// the user.
-    pub is_open: bool,
-    /// The session ID where the error occurred.  This is used to avoid making
-    /// additional requests to check for control master errors if we've already
-    /// showed the user the banner for this particular session.
-    pub associated_session_id: Option<SessionId>,
 }
 
 /// Closed => No need for an error banner
@@ -717,7 +636,6 @@ pub type InlineBannerId = usize;
 pub enum InlineBannerType {
     NotificationsDiscovery,
     NotificationsError,
-    Ssh,
 
     AliasExpansion,
     ShellProcessTerminated,
@@ -739,9 +657,6 @@ impl InlineBannerItem {
     }
 }
 
-/// A unique identifier for a subshell separator.
-pub type SeparatorId = usize;
-
 #[derive(Default)]
 struct InlineBannersState {
     /// The ID for the next inline banner to be created.
@@ -750,10 +665,6 @@ struct InlineBannersState {
     /// State for the different notification banners.
     notifications_discovery_banner: NotificationsDiscoveryBanner,
     notifications_error_banner: NotificationsErrorBanner,
-
-    /// A mapping from banner ID to state information for all SSH banners in
-    /// this view.
-    ssh_banners: HashMap<InlineBannerId, SSHBannerState>,
 
     alias_expansion_banner: AliasExpansionBanner,
 
@@ -1110,23 +1021,6 @@ pub enum Event {
     SessionBootstrapped,
     ShellSpawned(ShellType),
 
-    /// This terminal pane has initiated a file upload to a remote host.
-    CopyFileToRemote {
-        command: String,
-        upload_id: FileUploadId,
-    },
-    /// This terminal pane is taking care of a file upload to a remote host
-    /// and requires a password.
-    FileUploadPasswordPending,
-    /// This terminal pane was taking care of a file upload to a remote host
-    /// and just finished a block.
-    FileUploadFinished(ExitCode),
-    /// Open the terminal pane that is taking care of a file upload to
-    /// this pane's remote host.
-    OpenFileUploadSession(FileUploadId),
-    /// Terminate the session that took care of a file upload for this pane's
-    /// remote host.
-    TerminateFileUploadSession(FileUploadId),
     RunNativeShellCompletions {
         buffer_text: String,
         results_tx: async_channel::Sender<Vec<ShellCompletion>>,
@@ -1312,10 +1206,6 @@ pub struct TerminalViewRenderContext {
     pub input_box_element_key: String,
     /// Unique view id for saving active cursor position.
     pub terminal_view_id: EntityId,
-    /// This map contains the IDs of sessions that were subshells as keys. Their corresponding
-    /// values are the command that spawned the subshell, which is needed to paint the "flag"
-    pub spawning_command_for_subshell_sessions: HashMap<SessionId, SubshellSource>,
-
     pub obfuscate_secrets: ObfuscateSecrets,
     pub hovered_secret: Option<SecretHandle>,
 
@@ -1502,9 +1392,6 @@ pub struct TerminalView {
     /// The details of a currently focused secret tooltip (either grid or rich content).
     open_secret_tool_tip: Option<SecretTooltip>,
 
-    control_master_error_banner: ViewHandle<Banner<TerminalAction>>,
-    control_master_error_banner_state: ControlMasterErrorBannerState,
-
     /// Banner to show if we detect a configuration in the user's rc files that
     /// is incompatible with Warp.
     incompatible_configuration_banner: ViewHandle<Banner<TerminalAction>>,
@@ -1583,10 +1470,6 @@ pub struct TerminalView {
 
     settings_import_block: Option<ViewHandle<SettingsImportView>>,
 
-    /// The type of the subshell that we will bootstrap/"warpify"" on the next [`AfterBlockStarted`]
-    /// terminal model event. Will only be `Some` with a [`ShellType`] we can bootstrap.
-    pending_auto_bootstrap_shell_type: Option<ShellType>,
-
     show_snackbar: bool,
     hover_near_snackbar_area: bool,
 
@@ -1617,8 +1500,6 @@ pub struct TerminalView {
 
     find_model: ModelHandle<TerminalFindModel>,
 
-    warpify_state: WarpifyState,
-
     /// The keystroke bound to canceling a command.
     ///
     /// This is cached on the view because the UI framework APIs needed to lookup keystroke for an
@@ -1626,13 +1507,8 @@ pub struct TerminalView {
     cancel_command_keystroke: Option<Keystroke>,
 
     /// Whether the terminal view is currently a drop target for a file. If it is, we render an overlay.
-    is_file_drop_target: bool,
-
-    /// Whether this terminal pane is taking care of uploading a file over SSH.
-    is_ssh_file_uploader: bool,
 
     /// The file uploads initiated in this terminal pane.
-    ssh_file_upload: ViewHandle<FileUpload>,
 
     /// The type of the shell that this terminal pane is running, derived and
     /// cached on the view from [`ShellLaunchdata`]. Used to render an indicator
@@ -1823,10 +1699,9 @@ impl TerminalView {
                     let terminal_spacing = terminal_settings
                         .as_ref(ctx)
                         .terminal_spacing(appearance.line_height_ratio(), ctx);
-                    me.model.lock().update_blockheight_items(
-                        terminal_spacing.block_padding,
-                        terminal_spacing.subshell_separator_height,
-                    );
+                    me.model
+                        .lock()
+                        .update_blockheight_items(terminal_spacing.block_padding);
                     ctx.notify();
                 }
                 TerminalSettingsChangedEvent::AltScreenPadding { .. } => {
@@ -2011,23 +1886,6 @@ impl TerminalView {
             me.handle_sessions_event(event.clone(), ctx);
         });
 
-        let control_master_error_banner = ctx.add_typed_action_view(|_| {
-            Banner::new(BannerTextContent::formatted_text(vec![
-                FormattedTextFragment::plain_text("Seems like your completions are not working ("),
-                FormattedTextFragment::hyperlink("more info", CONTROLMASTER_ISSUES_URL),
-                FormattedTextFragment::plain_text("). Enabling tmux warpification in "),
-                FormattedTextFragment::hyperlink_action(
-                    "settings",
-                    TerminalAction::ShowWarpifySettings,
-                ),
-                FormattedTextFragment::plain_text(" may resolve this issue."),
-            ]))
-        });
-
-        ctx.subscribe_to_view(&control_master_error_banner, |me, _, event, ctx| {
-            me.handle_controlmaster_error_banner_event(event, ctx);
-        });
-
         let incompatible_configuration_banner = ctx.add_typed_action_view(|_| {
             Banner::new(BannerTextContent::formatted_text(vec![
                 FormattedTextFragment::plain_text(
@@ -2156,7 +2014,6 @@ impl TerminalView {
                         .set_show_in_band_command_blocks(should_show_in_band_command_blocks);
                     ctx.notify();
                 }
-                BlockVisibilitySettingsChangedEvent::ShouldShowSSHBlock { .. } => {}
             },
         );
 
@@ -2205,28 +2062,6 @@ impl TerminalView {
             me.refresh_pane_header(ctx);
             ctx.notify();
         });
-
-        let ssh_file_upload = ctx.add_typed_action_view(|_| FileUpload::new());
-
-        if FeatureFlag::SshDragAndDrop.is_enabled() {
-            ctx.subscribe_to_view(&ssh_file_upload, |_terminal, _file_upload, event, ctx| {
-                // Pass the file upload events up so they can be processed by the pane group.
-                match event {
-                    FileUploadEvent::CopyFileToRemote { command, upload_id } => {
-                        ctx.emit(Event::CopyFileToRemote {
-                            command: command.clone(),
-                            upload_id: *upload_id,
-                        });
-                    }
-                    FileUploadEvent::OpenUploadSession(upload_id) => {
-                        ctx.emit(Event::OpenFileUploadSession(*upload_id));
-                    }
-                    FileUploadEvent::TerminateUploadSession(upload_id) => {
-                        ctx.emit(Event::TerminateFileUploadSession(*upload_id));
-                    }
-                }
-            });
-        }
 
         // Here we intialize the block list mouse states for block zero.
         // Afterwards, we initialize all block list mouse states for a block when the
@@ -2306,8 +2141,6 @@ impl TerminalView {
             is_incompatible_configuration_banner_open: false,
             emacs_bindings_banner,
             is_emacs_bindings_banner_open: false,
-            control_master_error_banner,
-            control_master_error_banner_state: Default::default(),
             osc52_clipboard_blocked_banner,
             osc52_clipboard_blocked_type: None,
             osc52_clipboard_banner_suppressed,
@@ -2332,7 +2165,6 @@ impl TerminalView {
             active_filter_editor_block_index: None,
             rich_content_views: Vec::new(),
             settings_import_block: None,
-            pending_auto_bootstrap_shell_type: None,
             show_snackbar: true,
             hover_near_snackbar_area: false,
             window_id,
@@ -2340,11 +2172,7 @@ impl TerminalView {
             input_position_id,
             input_hoverable_handle: Default::default(),
             find_model,
-            warpify_state: Default::default(),
             cancel_command_keystroke: keybinding_name_to_keystroke(CANCEL_COMMAND_KEYBINDING, ctx),
-            is_file_drop_target: false,
-            is_ssh_file_uploader: false,
-            ssh_file_upload,
             most_recent_command_correction: None,
             shell_indicator_type: None,
             shell_detail: None,
@@ -2514,19 +2342,6 @@ impl TerminalView {
         &self.sessions
     }
 
-    /// Returns `None` for local sessions, `Some("user@hostname")` for remote.
-    /// Used to key per-host plugin install failure tracking.
-    fn active_session_remote_host<C: ModelAsRef>(&self, ctx: &C) -> Option<String> {
-        self.active_block_session_id().and_then(|session_id| {
-            let session = self.sessions.as_ref(ctx).get(session_id)?;
-            if session.is_local() {
-                None
-            } else {
-                Some(format!("{}@{}", session.user(), session.hostname()))
-            }
-        })
-    }
-
     /// Returns whether or not the active session is a local session.  Returns
     /// None if there is no active session.
     pub fn active_session_is_local<C: ModelAsRef>(&self, ctx: &C) -> Option<bool> {
@@ -2623,19 +2438,6 @@ impl TerminalView {
 
     pub fn is_read_only(&self) -> bool {
         self.model.lock().is_read_only()
-    }
-
-    /// Whether this terminal pane is responsible for uploading a file.
-    pub fn is_ssh_uploader(&self) -> bool {
-        self.is_ssh_file_uploader
-    }
-
-    pub fn set_is_ssh_uploader(&mut self, is_uploader: bool) {
-        self.is_ssh_file_uploader = is_uploader;
-    }
-
-    pub fn ssh_file_upload(&self) -> &ViewHandle<FileUpload> {
-        &self.ssh_file_upload
     }
 
     fn should_report_focus(&self, ctx: &mut ViewContext<Self>) -> bool {
@@ -2795,7 +2597,7 @@ impl TerminalView {
 
     fn ctrl_d(&mut self, ctx: &mut ViewContext<Self>) {
         let arc = self.model.clone();
-        let mut model = arc.lock();
+        let model = arc.lock();
 
         // Only write EOT to the PTY if the input box is not visible, which would
         // happen iff there is a long-running block. The one exception is when
@@ -2803,15 +2605,6 @@ impl TerminalView {
         // but we still want EOT written to the PTY in case there is a program
         // waiting for input during bootstrapping (e.g. omz update).
         if !self.is_input_box_visible(&model, ctx) || !model.block_list().is_bootstrapped() {
-            // This is relevant for the case where the user enters CTRL-d while the
-            // ssh wrapper command is being run. The EOT character doesn't stop
-            // the session immediately, instead it waits until the command passed
-            // to it is complete. This means that the SSH wrapper command will
-            // still send the InitShell message to the terminal. In order to
-            // prevent it from being processed, we keep state and clear it on
-            // the next precmd (i.e. when the command completes).
-            model.ignore_bootstrapping_messages();
-
             // Drop the model before writing bytes to the pty, otherwise we
             // get a deadlock.  This model locking is a bit of a mess.
             drop(model);
@@ -2858,7 +2651,6 @@ impl TerminalView {
 
     fn control_sequence_on_terminal(&mut self, bytes: &[u8], ctx: &mut ViewContext<Self>) {
         if self.is_long_running() {
-            self.on_ssh_warpification_key_event(Some(SshKeyEvent::from_bytes(bytes)), ctx);
             self.write_user_bytes_to_pty(bytes.to_owned(), ctx);
         } else {
             safe_warn!(
@@ -2922,7 +2714,6 @@ impl TerminalView {
     /// Generally, this should be control characters rather than printable characters.
     fn keydown_on_terminal(&mut self, characters: &str, ctx: &mut ViewContext<Self>) {
         if self.is_long_running() {
-            self.on_ssh_warpification_key_event(Some(SshKeyEvent::from_chars(characters)), ctx);
             self.highlighted_link.invalidate();
             self.report_possible_typeahead(characters);
             self.write_user_bytes_to_pty(characters.as_bytes().to_vec(), ctx);
@@ -2964,7 +2755,6 @@ impl TerminalView {
     /// We can assume `characters` consists of all printable characters, and therefore,
     /// can go into the input box.
     fn typed_characters_on_terminal(&mut self, characters: &str, ctx: &mut ViewContext<Self>) {
-        self.on_ssh_warpification_key_event(Some(SshKeyEvent::from_chars(characters)), ctx);
         if self.should_write_typed_chars_to_pty(ctx) {
             self.highlighted_link.invalidate();
             self.report_possible_typeahead(characters);
@@ -3007,50 +2797,6 @@ impl TerminalView {
         ctx: &mut ViewContext<Self>,
     ) {
         ctx.emit(Event::WriteBytesToPty { bytes: data.into() });
-    }
-
-    /// Ends the current line before writing 1000 byte chunks to the pty with a small delay in
-    /// between to work around a macos pty bug.
-    fn clear_line_editor_and_write_to_pty_with_mac_workaround_hack<B: Into<Cow<'static, [u8]>>>(
-        &mut self,
-        data: B,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        // Ctrl-u + ctrl-k clears everything before the cursor, then everything after the cursor.
-        // Ctrl-c is dangerous because it could cancel an ongoing command. We add an arbitrary space
-        // first so that the ctrl-u always clears at least one character, avoiding the audible bell.
-        let mut to_write = vec![
-            b' ',
-            escape_sequences::C0::VT,  // ctrl-k to clear forward
-            escape_sequences::C0::NAK, // ctrl-u to clear backward
-        ];
-        to_write.extend_from_slice(&data.into());
-
-        for (i, chunk) in to_write.chunks(1000).enumerate() {
-            let chunk = chunk.to_vec();
-            ctx.spawn(
-                Timer::after(Duration::from_millis(i as u64 * 10)),
-                move |me, _, ctx| me.write_to_pty(chunk, ctx),
-            );
-        }
-    }
-
-    /// Ends the current line before writing the given bytes to the PTY.
-    fn clear_line_editor_and_write_to_pty<B: Into<Cow<'static, [u8]>>>(
-        &mut self,
-        data: B,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        // Ctrl-u + ctrl-k clears everything before the cursor, then everything after the cursor.
-        // Ctrl-c is dangerous because it could cancel an ongoing command. We add an arbitrary space
-        // first so that the ctrl-u always clears at least one character, avoiding the audible bell.
-        let mut to_write = vec![
-            b' ',
-            escape_sequences::C0::VT,  // ctrl-k to clear forward
-            escape_sequences::C0::NAK, // ctrl-u to clear backward
-        ];
-        to_write.extend_from_slice(&data.into());
-        self.write_to_pty(to_write, ctx);
     }
 
     /// Writes to the PTY, resets selected blocks and updates scroll position.
@@ -3291,30 +3037,6 @@ impl TerminalView {
         ctx.notify();
     }
 
-    /// This function is invoked whenever we detect an SSH ControlMaster error,
-    /// in which case completions will not work as expected.
-    fn handle_control_master_error(&mut self, ctx: &mut ViewContext<Self>) {
-        let active_session_id = self.active_block_session_id();
-        // We don't want to display the error banner a second time in a given session
-        // if the user has already closed it.  When we open the banner initially, we
-        // store the session ID in here, so if the stored value matches the current
-        // session, we've already shown the banner.
-        //
-        // TODO(vorporeal): This logic falls apart for nested ssh sessions - we could
-        // show the banner in the outer ssh session, show it again for the inner ssh
-        // session, then forgot that we already showed it for the outer session.  This
-        // probably won't happen often, but it's something that we might want to clean
-        // up eventually.
-        if self.control_master_error_banner_state.associated_session_id != active_session_id {
-            self.control_master_error_banner_state = ControlMasterErrorBannerState {
-                is_open: true,
-                associated_session_id: active_session_id,
-            };
-
-            ctx.notify();
-        }
-    }
-
     fn read_from_clipboard(
         shell_family: Option<ShellFamily>,
         ctx: &mut ViewContext<Self>,
@@ -3334,590 +3056,6 @@ impl TerminalView {
         content
             .map(|content| clipboard_content_with_escaped_paths(content, shell_family, false))
             .unwrap_or_default()
-    }
-
-    /// Turns the active session into a bootstrapped subshell by writing the InitShell DCS hook
-    fn trigger_subshell_bootstrap(
-        &mut self,
-        shell_type: Option<ShellType>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        self.dismiss_warpify_banner(&RememberForWarpification::DoNotRememberSubshellCommand, ctx);
-
-        // Record the active long-running block so we can hide it later once the remote
-        // actually confirms subshell bootstrap is in progress.
-        // If the remote never emits InitShell, the block stays visible.
-        {
-            let model = self.model.lock();
-            if model
-                .block_list()
-                .active_block()
-                .is_active_and_long_running()
-            {
-                let block_id = model.block_list().active_block_id().clone();
-                self.warpify_state.set_block_id(block_id);
-            }
-        }
-
-        self.write_init_subshell_bytes_to_pty(shell_type, ctx);
-    }
-
-    /// Util method to update the ssh block, with a lock
-    fn update_long_running_ssh_block_with_lock(&self, f: impl FnOnce(&mut Block)) -> bool {
-        if let Some(block_id) = self.warpify_state.block_id() {
-            if let Some(block) = self
-                .model
-                .lock()
-                .block_list_mut()
-                .mut_block_from_id(&block_id)
-            {
-                f(block);
-                return true;
-            }
-        }
-        false
-    }
-
-    fn cancel_bootstrap_workflow(&mut self, ctx: &mut ViewContext<Self>) {
-        self.clear_ssh_blocks(ctx);
-        self.update_long_running_ssh_block_with_lock(|block| {
-            block.unhide();
-        });
-        self.warpify_state.delete_state();
-        ctx.notify();
-    }
-
-    fn remove_ssh_block_by_id(&mut self, view_id: EntityId) {
-        self.model
-            .lock()
-            .block_list_mut()
-            .remove_rich_content(view_id);
-    }
-
-    fn clear_ssh_blocks(&mut self, ctx: &mut ViewContext<Self>) {
-        self.dismiss_warpify_banner(&RememberForWarpification::DoNotRememberSSHHost, ctx);
-        if let Some(ssh_block) = self.warpify_state.ssh_block_state() {
-            let view_id = ssh_block.get_block_view_id();
-
-            self.remove_ssh_block_by_id(view_id);
-
-            self.redetermine_global_focus(ctx);
-
-            self.warpify_state.clear_ssh_block_state();
-        }
-    }
-
-    /// Collapses any expanded UX within SSH blocks.
-    /// To ensure we can always see what we're typing, we collapse
-    /// the SSH block when typing.
-    fn on_ssh_warpification_key_event(
-        &mut self,
-        key_event: Option<SshKeyEvent>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        if self.warpify_state.ssh_block_state().is_some() {
-            if key_event.is_some_and(|key| key.is_ctrl_c()) {
-                self.cancel_bootstrap_workflow(ctx);
-            } else if self.warpify_state.should_prevent_input() {
-                self.warpify_state.focus(ctx);
-                self.warpify_state.collapse_ssh_block(ctx);
-                self.update_scroll_position_locking(
-                    ScrollPositionUpdate::AfterRichBlockUpdated,
-                    ctx,
-                );
-                ctx.notify();
-            }
-        }
-    }
-
-    fn handle_remote_warpification_is_unavailable(
-        &mut self,
-        reason: WarpificationUnavailableReason,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        // Stop the pending timeout on warpification.
-        self.warpify_state.abort_ssh_warpify_timeout();
-        match &reason {
-            WarpificationUnavailableReason::TmuxNotInstalled {
-                system_details,
-                root_access,
-            } => {
-                if system_details.writable_home != Some(true) {
-                    if let Some(shell_type) = ShellType::from_name(&system_details.shell) {
-                        self.trigger_subshell_bootstrap(Some(shell_type), ctx);
-                        return;
-                    }
-                }
-
-                if let Some(tmux_install_script) = install_tmux_script(system_details, ctx) {
-                    let root_access = RootAccess::from_str(root_access).unwrap_or_default();
-                    let tmux_root_install_script = if root_access == RootAccess::NoRootAccess {
-                        None
-                    } else {
-                        install_root_tmux_script(
-                            system_details,
-                            ctx,
-                            root_access == RootAccess::CanRunSudo,
-                        )
-                    };
-                    self.add_ssh_install_tmux_block(
-                        system_details,
-                        tmux_install_script,
-                        tmux_root_install_script,
-                        false,
-                        ctx,
-                    );
-                    return;
-                }
-            }
-            WarpificationUnavailableReason::UnsupportedTmuxVersion { system_details } => {
-                if system_details.writable_home != Some(true) {
-                    if let Some(shell_type) = ShellType::from_name(&system_details.shell) {
-                        self.trigger_subshell_bootstrap(Some(shell_type), ctx);
-                        return;
-                    }
-                }
-
-                if let Some(tmux_install_script) = install_tmux_script(system_details, ctx) {
-                    self.add_ssh_install_tmux_block(
-                        system_details,
-                        tmux_install_script,
-                        None,
-                        true,
-                        ctx,
-                    );
-                    return;
-                }
-            }
-            _ => {}
-        }
-        self.add_ssh_error_block(reason, ctx);
-    }
-
-    fn add_ssh_warpify_prompt(
-        &mut self,
-        command: &str,
-        ssh_host: Option<String>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        self.clear_ssh_blocks(ctx);
-        self.handle_action(
-            &TerminalAction::ShowWarpifySshBanner(command.to_owned(), ssh_host),
-            ctx,
-        );
-    }
-
-    /// This method assumes the active block in the blocklist is a long-running SSH command.
-    fn add_ssh_warpifying_block(&mut self, ctx: &mut ViewContext<Self>) {
-        self.clear_ssh_blocks(ctx);
-
-        let show_ssh_block_debug = BlockVisibilitySettings::as_ref(ctx)
-            .should_show_ssh_block
-            .value();
-        let (full_ssh_command, hidden_ssh_block_id) = {
-            let mut model = self.model.lock();
-            if !show_ssh_block_debug {
-                model.block_list_mut().active_block_mut().hide();
-            }
-
-            (
-                model.block_list().active_block().command_to_string(),
-                model.block_list().active_block_id().clone(),
-            )
-        };
-
-        let ssh_warpify_block_handle =
-            ctx.add_typed_action_view(|_| SshWarpifyBlock::new(full_ssh_command));
-        ctx.subscribe_to_view(&ssh_warpify_block_handle, move |me, _, event, ctx| {
-            me.handle_ssh_warpify_block_event(event, ctx);
-        });
-
-        self.insert_rich_content(
-            None,
-            ssh_warpify_block_handle.clone(),
-            Some(RichContentMetadata::SshWarpifyBlock {
-                ssh_warpify_block_handle: ssh_warpify_block_handle.clone(),
-            }),
-            RichContentInsertionPosition::Append {
-                insert_below_long_running_block: true,
-            },
-            ctx,
-        );
-
-        ctx.focus(&ssh_warpify_block_handle);
-
-        self.warpify_state.set_block_id(hidden_ssh_block_id);
-        self.warpify_state
-            .set_ssh_block_state(SshBlockState::Warpifying {
-                handle: ssh_warpify_block_handle,
-            });
-
-        self.warpify_ssh_session(ctx);
-    }
-
-    /// This method assumes the active block in the blocklist is a long-running SSH command.
-    fn add_ssh_install_tmux_block(
-        &mut self,
-        system_details: &SystemDetails,
-        tmux_install_script: String,
-        tmux_root_install_script: Option<String>,
-        outdated_version: bool,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        self.clear_ssh_blocks(ctx);
-
-        let show_ssh_block_debug = BlockVisibilitySettings::as_ref(ctx)
-            .should_show_ssh_block
-            .value();
-        let (full_ssh_command, hidden_ssh_block_id) = {
-            let mut model = self.model.lock();
-            if !show_ssh_block_debug {
-                model.block_list_mut().active_block_mut().hide();
-            }
-            (
-                model.block_list().active_block().command_to_string(),
-                model.block_list().active_block_id().clone(),
-            )
-        };
-
-        let ssh_host = self.warpify_state.get_pending_ssh_host();
-
-        let ssh_install_tmux_block_handle = ctx.add_typed_action_view(|_| {
-            SshInstallTmuxBlock::new(
-                system_details.clone(),
-                tmux_install_script,
-                tmux_root_install_script,
-                full_ssh_command,
-                ssh_host,
-                outdated_version,
-            )
-        });
-        ctx.subscribe_to_view(&ssh_install_tmux_block_handle, move |me, _, event, ctx| {
-            me.handle_ssh_install_tmux_block_event(event, ctx);
-        });
-
-        self.insert_rich_content(
-            None,
-            ssh_install_tmux_block_handle.clone(),
-            Some(RichContentMetadata::SshInstallTmuxBlock {
-                ssh_install_tmux_block_handle: ssh_install_tmux_block_handle.clone(),
-            }),
-            RichContentInsertionPosition::Append {
-                insert_below_long_running_block: true,
-            },
-            ctx,
-        );
-
-        ctx.focus(&ssh_install_tmux_block_handle);
-
-        self.warpify_state.set_block_id(hidden_ssh_block_id);
-        self.warpify_state
-            .set_ssh_block_state(SshBlockState::InstallTmux {
-                handle: ssh_install_tmux_block_handle,
-            });
-    }
-
-    fn add_ssh_error_block(
-        &mut self,
-        error_reason: WarpificationUnavailableReason,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        // If there's already an error block showing, don't overwrite the existing one.
-        if matches!(
-            self.warpify_state.ssh_block_state(),
-            Some(SshBlockState::Error { .. })
-        ) {
-            return;
-        }
-
-        self.clear_ssh_blocks(ctx);
-        self.update_long_running_ssh_block_with_lock(|block| {
-            block.unhide();
-        });
-
-        let ssh_host = self.warpify_state.take_pending_ssh_host();
-
-        let ssh_error_block_handle =
-            ctx.add_typed_action_view(|_| SshErrorBlock::new(error_reason.clone(), ssh_host));
-        ctx.subscribe_to_view(&ssh_error_block_handle, move |me, _, event, ctx| {
-            me.handle_ssh_error_block_events(event, ctx);
-        });
-
-        self.insert_rich_content(
-            None,
-            ssh_error_block_handle.clone(),
-            Some(RichContentMetadata::SshErrorBlock {
-                ssh_error_block_handle: ssh_error_block_handle.clone(),
-            }),
-            RichContentInsertionPosition::Append {
-                insert_below_long_running_block: true,
-            },
-            ctx,
-        );
-
-        self.warpify_state
-            .set_ssh_block_state(SshBlockState::Error {
-                handle: ssh_error_block_handle,
-            });
-        self.warpify_state.focus(ctx);
-    }
-
-    fn add_bootstrap_success_block(
-        &mut self,
-        SessionBootstrappedEvent {
-            spawning_command,
-            subshell_info,
-            shell,
-            session_type,
-            ..
-        }: SessionBootstrappedEvent,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let show_ssh_block_debug = BlockVisibilitySettings::as_ref(ctx)
-            .should_show_ssh_block
-            .value();
-        if !show_ssh_block_debug {
-            self.update_long_running_ssh_block_with_lock(|block| {
-                block.hide();
-            });
-        }
-
-        let warpification_source = match session_type {
-            BootstrapSessionType::WarpifiedRemote => WarpificationSource::Ssh,
-            BootstrapSessionType::Local => WarpificationSource::Subshell,
-        };
-        let disable_tmux = FeatureFlag::SSHTmuxWrapper.is_enabled()
-            && matches!(warpification_source, WarpificationSource::Ssh)
-            && { !self.model.lock().tmux_control_mode_active() };
-        let ssh_success_block_handle = ctx.add_typed_action_view(|ctx| {
-            WarpifySuccessBlock::new(
-                warpification_source,
-                spawning_command,
-                subshell_info,
-                shell,
-                disable_tmux,
-                ctx,
-            )
-        });
-        ctx.subscribe_to_view(&ssh_success_block_handle, move |me, _, event, ctx| {
-            me.handle_ssh_success_block_events(event, ctx);
-        });
-
-        self.clear_ssh_blocks(ctx);
-        self.insert_rich_content(
-            Some(RichContentType::WarpifySuccessBlock),
-            ssh_success_block_handle.clone(),
-            Some(RichContentMetadata::WarpifySuccessBlock {
-                bootstrap_success_block_handle: ssh_success_block_handle.clone(),
-            }),
-            RichContentInsertionPosition::Append {
-                insert_below_long_running_block: false,
-            },
-            ctx,
-        );
-        self.warpify_state
-            .set_ssh_block_state(SshBlockState::WarpifySuccess {
-                handle: ssh_success_block_handle,
-            });
-        let active_session_id = self.active_block_session_id();
-        self.warpify_state.on_warpify_start(active_session_id);
-        self.refresh_warp_prompt(ctx);
-    }
-
-    fn handle_ssh_warpify_block_event(
-        &mut self,
-        event: &SshWarpifyBlockEvent,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        fn dismiss_ssh_warpify_block(me: &mut TerminalView, ctx: &mut ViewContext<TerminalView>) {
-            me.cancel_bootstrap_workflow(ctx);
-        }
-
-        match event {
-            SshWarpifyBlockEvent::Cancel => {
-                self.warpify_state.replace_timeout_id();
-                dismiss_ssh_warpify_block(self, ctx);
-            }
-            SshWarpifyBlockEvent::Interrupt => {
-                dismiss_ssh_warpify_block(self, ctx);
-                self.warpify_state.abort_ssh_warpify_timeout();
-                self.user_write_ctrl_c_to_pty(ctx);
-            }
-            SshWarpifyBlockEvent::WarpifySession => {
-                self.add_ssh_warpifying_block(ctx);
-                self.update_scroll_position_locking(
-                    ScrollPositionUpdate::AfterRichBlockUpdated,
-                    ctx,
-                );
-                ctx.notify();
-            }
-        }
-    }
-
-    fn handle_ssh_install_tmux_block_event(
-        &mut self,
-        event: &SshInstallTmuxBlockEvent,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        fn cancel_tmux_install(me: &mut TerminalView, ctx: &mut ViewContext<TerminalView>) {
-            me.cancel_bootstrap_workflow(ctx);
-        }
-
-        match event {
-            SshInstallTmuxBlockEvent::Cancel => {
-                cancel_tmux_install(self, ctx);
-            }
-            SshInstallTmuxBlockEvent::Interrupt => {
-                cancel_tmux_install(self, ctx);
-                self.warpify_state.abort_ssh_warpify_timeout();
-                self.user_write_ctrl_c_to_pty(ctx);
-            }
-            SshInstallTmuxBlockEvent::InstallTmuxAndWarpify(install_method) => {
-                self.clear_ssh_blocks(ctx);
-                self.install_tmux_and_warpify(ctx, install_method);
-                self.update_scroll_position_locking(
-                    ScrollPositionUpdate::AfterRichBlockUpdated,
-                    ctx,
-                );
-                ctx.notify();
-            }
-            SshInstallTmuxBlockEvent::ToggleScriptVisibility => {
-                self.update_scroll_position_locking(
-                    ScrollPositionUpdate::AfterRichBlockUpdated,
-                    ctx,
-                );
-                ctx.notify();
-            }
-            SshInstallTmuxBlockEvent::ToggleTmuxInstallVisibility => {
-                if let Some(ssh_block_id) = self.warpify_state.block_id() {
-                    if let Some(is_visible) = self
-                        .model
-                        .lock()
-                        .block_list_mut()
-                        .toggle_visibility_of_block(&ssh_block_id)
-                    {
-                        if is_visible {
-                            ctx.focus_self();
-                        }
-                    }
-                    ctx.notify();
-                }
-            }
-            SshInstallTmuxBlockEvent::UnhideTmuxInstall => {
-                if let Some(ssh_block_id) = self.warpify_state.block_id() {
-                    self.model
-                        .lock()
-                        .block_list_mut()
-                        .unhide_block(&ssh_block_id);
-                    ctx.focus_self();
-                    ctx.notify();
-                }
-            }
-        }
-    }
-
-    fn handle_ssh_error_block_events(
-        &mut self,
-        event: &SshErrorBlockEvent,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        match event {
-            SshErrorBlockEvent::WarpifyWithoutTmux => {
-                let shell_type = self.warpify_state.get_shell_type();
-                self.clear_ssh_blocks(ctx);
-                self.trigger_subshell_bootstrap(shell_type, ctx);
-            }
-            SshErrorBlockEvent::ContinueWithoutWarpification => {
-                self.cancel_bootstrap_workflow(ctx);
-            }
-        }
-    }
-
-    fn handle_ssh_success_block_events(
-        &mut self,
-        event: &WarpifySuccessBlockEvent,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        match event {
-            WarpifySuccessBlockEvent::OpenWarpifySettings => {
-                ctx.emit(Event::OpenSettings(SettingsSection::Warpify));
-            }
-        }
-    }
-
-    fn dismiss_warpify_banner(
-        &mut self,
-        remember_command: &RememberForWarpification,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        {
-            let mut model = self.model.lock();
-            model.block_list_mut().set_active_block_banner(None);
-        }
-
-        // Also clear the warpify footer so it doesn't linger after warpification
-        // starts, fails, or is cancelled.
-        if FeatureFlag::WarpifyFooter.is_enabled() {
-            self.use_agent_footer.update(ctx, |footer, ctx| {
-                footer.clear_warpify_mode(ctx);
-            });
-        }
-
-        match remember_command {
-            RememberForWarpification::RememberSubshellCommand(command) => {
-                WarpifySettings::handle(ctx).update(ctx, |warpify, ctx| {
-                    warpify.denylist_subshell_command(command, ctx);
-                });
-            }
-            RememberForWarpification::RememberSSHHost(host) => {
-                WarpifySettings::handle(ctx).update(ctx, |warpify, ctx| {
-                    warpify.denylist_ssh_host(host, ctx);
-                });
-            }
-            RememberForWarpification::DoNotRememberSubshellCommand
-            | RememberForWarpification::DoNotRememberSSHHost => {}
-        }
-    }
-
-    fn show_warpify_banner(
-        &mut self,
-        input: WarpificationMode,
-        title: &str,
-        lowercase_title: &str,
-        warpify_keybinding: Option<Keystroke>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        if FeatureFlag::WarpifyFooter.is_enabled() {
-            return;
-        }
-
-        let mut model = self.model.lock();
-
-        // Don't show the warpify banner when an agent is monitoring the command either.
-
-        let a11y_message = match &warpify_keybinding {
-            Some(keystroke) => format!(
-                "You can press {} to Warpify this {} for more Warper features.",
-                keystroke.displayed(),
-                lowercase_title
-            ),
-            None => format!("You can Warpify this {lowercase_title} for more Warper features."),
-        };
-
-        model
-            .block_list_mut()
-            .set_active_block_banner(Some(WithinBlockBanner::WarpifyBanner(
-                WarpifyBannerState::new(input, warpify_keybinding),
-            )));
-
-        let a11y_content = AccessibilityContent::new(
-            format!("{title} recognized."),
-            a11y_message,
-            WarpA11yRole::TextRole,
-        );
-        ctx.emit_a11y_content(a11y_content);
-
-        ctx.notify();
     }
 
     fn insert_most_recent_command_correction(&mut self, ctx: &mut ViewContext<Self>) {
@@ -4178,7 +3316,6 @@ impl TerminalView {
             self.insert_rich_content(
                 None,
                 banner,
-                None,
                 RichContentInsertionPosition::Append {
                     insert_below_long_running_block: true,
                 },
@@ -4280,36 +3417,14 @@ impl TerminalView {
         }
     }
 
-    fn on_user_block_completed(&mut self, _block_id: &BlockId, _ctx: &mut ViewContext<Self>) {
-        self.model
-            .lock()
-            .clear_pending_warp_initiated_control_mode();
-        self.model.lock().end_notify_on_ssh_login_complete();
-    }
-
     fn active_block_is_considered_remote(&self, app: &AppContext) -> bool {
         let model = self.model.lock();
         let active_block = model.block_list().active_block();
-        self.is_block_considered_remote(
-            active_block.session_id(),
-            Some(&active_block.command_to_string()),
-            app,
-        )
+        self.is_block_considered_remote(active_block.session_id(), app)
     }
 
-    /// Returns true if the block is considered remote.
-    ///
-    /// Note that we don't know for sure if a block is remote, because we can only detect
-    /// warpified remote blocks.
-    ///
-    /// For some organizations, we accept a regex list that we run against commands to
-    /// further make the determination.
-    fn is_block_considered_remote(
-        &self,
-        session_id: Option<SessionId>,
-        _command: Option<&str>,
-        app: &AppContext,
-    ) -> bool {
+    /// Whether recorded session metadata identifies a remote host.
+    fn is_block_considered_remote(&self, session_id: Option<SessionId>, app: &AppContext) -> bool {
         session_id
             .and_then(|id| self.sessions.as_ref(app).get(id))
             .is_some_and(|session| !session.is_local())
@@ -4408,12 +3523,6 @@ impl TerminalView {
                     input.handle_block_completed_event(block_completed_event_clone, ctx);
                 });
 
-                // If this block ran a possible subshell command, and it exited before the 1s timer
-                // completed, abort showing the banner.
-                if let Some(abort_handle) = self.warpify_state.take_subshell_banner_abort_handle() {
-                    abort_handle.abort();
-                }
-
                 // In-band commands finishing should never trigger a focus change as it could steal
                 // focus from the TerminalView.
                 if !matches!(block_completed_event.block_type, BlockType::InBandCommand) {
@@ -4440,14 +3549,6 @@ impl TerminalView {
                     }
                 }
 
-                if let BlockType::User(_) = &block_completed_event.block_type {
-                    self.on_user_block_completed(&block_completed_event.block_id, ctx);
-                }
-
-                // Clear any stale warpify mode so it doesn't leak into the next command's footer rendering.
-                self.use_agent_footer.update(ctx, |footer, ctx| {
-                    footer.clear_warpify_mode(ctx);
-                });
                 self.hide_use_agent_footer_in_blocklist(ctx);
                 if matches!(block_completed_event.block_type, BlockType::User(_)) {
                     // Close the rich input editor if it was open (side effects
@@ -4496,7 +3597,6 @@ impl TerminalView {
                 self.focus_terminal(ctx);
             }
             ModelEvent::AfterBlockStarted {
-                command,
                 is_for_in_band_command,
                 ..
             } => {
@@ -4519,165 +3619,69 @@ impl TerminalView {
                     .active_block_mut()
                     .set_prompt_snapshot(prompt_snapshot);
 
-                // Clear any previously active AM query suggestion banners and hidden blocks.
+                ctx.spawn(
+                    Timer::after(Duration::from_millis(LONG_RUNNING_COMMAND_DURATION_MS)),
+                    move |me, _, ctx| {
+                        // Detect CLI agent and create session before
+                        // showing the footer, so the session drives
+                        // the footer rather than the other way around.
+                        let detection = {
+                            let model = me.model.lock();
+                            me.detect_cli_agent_from_model(&model, ctx)
+                        };
+                        let view_id = me.view_id;
+                        CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions_model, ctx| {
+                            match detection {
+                                Some((agent, ref custom_command_prefix))
+                                    if !sessions_model
+                                        .session(view_id)
+                                        .is_some_and(|s| s.agent == agent) =>
+                                {
+                                    sessions_model.set_session(
+                                        view_id,
+                                        CLIAgentSession {
+                                            agent,
+                                            status: CLIAgentSessionStatus::InProgress,
+                                            session_context: CLIAgentSessionContext::default(),
+                                            input_state: CLIAgentInputState::Closed,
+                                            should_auto_toggle_input: *CLIAgentSettings::as_ref(
+                                                ctx,
+                                            )
+                                            .auto_open_rich_input_on_cli_agent_start,
+                                            listener: None,
+                                            plugin_version: None,
 
-                // If the first word of the command is a shell alias, expand it
-                // for subshell/SSH detection. This enables warpification for
-                // aliased SSH commands (e.g. `alias myssh='ssh user@host'`).
-                let expanded_command = self
-                    .active_block_session_id()
-                    .and_then(|session_id| self.sessions.as_ref(ctx).get(session_id))
-                    .and_then(|session| {
-                        let (first_word, rest) = command_first_word_and_suffix(command)?;
-                        let alias_value = session.alias_value(first_word)?;
-                        Some(format!("{alias_value}{rest}"))
-                    });
-                let warpify_command = expanded_command.as_deref().unwrap_or(command.as_str());
-
-                // Check if the current running command spawns a subshell eligible for Warpification.
-                let shell_family = self.shell_family(ctx);
-                let warpify_settings = WarpifySettings::as_ref(ctx);
-                let is_compatible_subshell_command = warpify_settings
-                    .is_compatible_subshell_command(command, shell_family)
-                    || warpify_settings
-                        .is_compatible_subshell_command(warpify_command, shell_family);
-                let command_is_denylisted = warpify_settings
-                    .is_denylisted_subshell_command(command)
-                    || warpify_settings.is_denylisted_subshell_command(warpify_command);
-
-                if is_compatible_subshell_command {
-                    if command_is_denylisted {
-                        // Don't auto-warpify or surface warpification for these commands.
-                    } else if let Some(shell_type) = self.pending_auto_bootstrap_shell_type.take() {
-                        // If there is a subshell we're waiting to bootstrap until we receive
-                        // the preexec hook, now we can bootstrap it.
-                        let auto_warpify_abort_handle = ctx.spawn_abortable(
-                            Timer::after(Duration::from_millis(AUTO_WARPIFY_DELAY)),
-                            move |me, _, ctx| {
-                                me.trigger_subshell_bootstrap(Some(shell_type), ctx);
-                            },
-                            |_, _| (),
-                        );
-                        self.warpify_state
-                            .add_auto_warpify_abort_handle(auto_warpify_abort_handle);
-                    } else {
-                        // Wait 1 second before showing the banner, just to make sure the
-                        // command stays running for a bit. If the command fails instantly,
-                        // we don't want to flicker the banner away so quickly.
-                        let command = command.clone();
-                        self.warpify_state
-                            .add_subshell_banner_abort_handle(ctx.spawn_abortable(
-                                Timer::after(*SUBSHELL_BANNER_DELAY_DURATION),
-                                |view, _, ctx| {
-                                    if FeatureFlag::WarpifyFooter.is_enabled() {
-                                        view.show_warpify_footer(
-                                            WarpificationMode::subshell(command),
-                                            ctx,
-                                        );
-                                    } else {
-                                        view.handle_action(
-                                            &TerminalAction::ShowSubshellBanner(command),
-                                            ctx,
-                                        );
-                                    }
-                                },
-                                |_, _| {},
-                            ));
-                    }
-                } else {
-                    if let Some(ssh_host) =
-                        parse_interactive_ssh_command(warpify_command).map(|cmd| cmd.host)
-                    {
-                        if !self.model.lock().tmux_control_mode_active() {
-                            self.warpify_state
-                                .set_pending_ssh_host(warpify_command.to_string(), ssh_host);
-                            self.model.lock().start_notify_on_end_of_ssh_login();
-                        }
-                    } else {
-                        self.warpify_state.clear_pending_ssh_host();
-
-                        ctx.spawn(
-                                Timer::after(Duration::from_millis(
-                                    LONG_RUNNING_COMMAND_DURATION_MS,
-                                )),
-                                move |me, _, ctx| {
-                                    // Detect CLI agent and create session before
-                                    // showing the footer, so the session drives
-                                    // the footer rather than the other way around.
-                                    let detection = {
-                                        let model = me.model.lock();
-                                        me.detect_cli_agent_from_model(&model, ctx)
-                                    };
-                                    let view_id = me.view_id;
-                                    CLIAgentSessionsModel::handle(ctx).update(
-                                        ctx,
-                                        |sessions_model, ctx| match detection {
-                                            Some((agent, ref custom_command_prefix))
-                                                if !sessions_model
-                                                    .session(view_id)
-                                                    .is_some_and(|s| s.agent == agent) =>
-                                            {
-                                                let remote_host =
-                                                    me.active_session_remote_host(ctx);
-                                                sessions_model.set_session(
-                                                    view_id,
-                                                    CLIAgentSession {
-                                                        agent,
-                                                        status: CLIAgentSessionStatus::InProgress,
-                                                        session_context:
-                                                            CLIAgentSessionContext::default(),
-                                                        input_state: CLIAgentInputState::Closed,
-                                                        should_auto_toggle_input: *CLIAgentSettings::as_ref(
-                                                            ctx,
-                                                        )
-                                                        .auto_open_rich_input_on_cli_agent_start,
-                                                        listener: None,
-                                                        plugin_version: None,
-                                                        remote_host,
-                                                        draft_text: None,
-                                                        custom_command_prefix: custom_command_prefix.clone(),
-                                                    },
-                                                    ctx,
-                                                );
-                                            }
-                                            _ => {}
+                                            draft_text: None,
+                                            custom_command_prefix: custom_command_prefix.clone(),
                                         },
+                                        ctx,
                                     );
+                                }
+                                _ => {}
+                            }
+                        });
 
-                                    // Codex doesn't use the sentinel-based plugin protocol,
-                                    // so create the listener proactively on command detection
-                                    // (rather than waiting for a SessionStart event).
-                                    if matches!(detection, Some((CLIAgent::Codex, _))) {
-                                        me.register_cli_agent_listener_without_session_start_event(
-                                            CLIAgent::Codex,
-                                            ctx,
-                                        );
-                                    }
-
-                                    me.maybe_show_use_agent_footer_in_blocklist(ctx);
-                                    me.maybe_auto_open_cli_agent_rich_input(ctx);
-
-
-                                },
+                        // Codex doesn't use the sentinel-based plugin protocol,
+                        // so create the listener proactively on command detection
+                        // (rather than waiting for a SessionStart event).
+                        if matches!(detection, Some((CLIAgent::Codex, _))) {
+                            me.register_cli_agent_listener_without_session_start_event(
+                                CLIAgent::Codex,
+                                ctx,
                             );
-                    }
+                        }
 
-                    self.set_current_state(TerminalViewState::LongRunning, ctx);
-                    ctx.emit(Event::BlockStarted {
-                        is_for_in_band_command: *is_for_in_band_command,
-                    });
-                }
+                        me.maybe_show_use_agent_footer_in_blocklist(ctx);
+                        me.maybe_auto_open_cli_agent_rich_input(ctx);
+                    },
+                );
+
+                self.set_current_state(TerminalViewState::LongRunning, ctx);
+                ctx.emit(Event::BlockStarted {
+                    is_for_in_band_command: *is_for_in_band_command,
+                });
             }
             ModelEvent::AfterBlockCompleted(AfterBlockCompletedEvent { block_type, .. }) => {
-                // To automatically warpify a subshell, we run the relevant command to open the
-                // subshell and create a future to delay bootstrapping the subshell long enough for
-                // the command to complete. We receive AfterBlockCompleted if the subshell command
-                // returns an error or the user exits the subshell. Here we abort the future to
-                // avoid an attempt to trigger bootstrapping if the subshell command failed. If the
-                // future already resolved, abort has no effect. We handle this as early as possible
-                // because the abort is time sensitive.
-                self.warpify_state.abort_auto_warpify();
-
                 let active_session = self
                     .active_block_session_id()
                     .and_then(|id| self.sessions.as_ref(ctx).get(id));
@@ -4689,26 +3693,11 @@ impl TerminalView {
                     }
                 }
 
-                let active_session_id = self.active_block_session_id();
-                if let Some(block_id) = self
-                    .warpify_state
-                    .get_completed_warpify_session_id(active_session_id, ctx)
-                {
-                    self.remove_ssh_block_by_id(block_id);
-                }
-
-                self.dismiss_warpify_banner(
-                    &RememberForWarpification::DoNotRememberSubshellCommand,
-                    ctx,
-                );
-
                 // Emit PendingCommandCompleted when a pending command's block
                 // finishes (e.g. tab config setup commands like `git worktree add`).
                 if self.awaiting_pending_command_completion {
                     self.awaiting_pending_command_completion = false;
                     ctx.emit(Event::PendingCommandCompleted);
-
-                    // finished, enter it now.
                 }
 
                 // For the case when the user uses session configuration with a
@@ -4826,7 +3815,6 @@ impl TerminalView {
                         block: block_completed.serialized_block.clone(),
                         is_local: !self.is_block_considered_remote(
                             block_completed.serialized_block.session_id,
-                            Some(&block_completed.command),
                             ctx,
                         ),
                     });
@@ -4835,22 +3823,16 @@ impl TerminalView {
                     // via a BlockCompleted event but don't affect focus or input.
                     ctx.emit(Event::BlockCompleted {
                         block: serialized_block.clone(),
-                        is_local: !self.is_block_considered_remote(
-                            serialized_block.session_id,
-                            None,
-                            ctx,
-                        ),
+                        is_local: !self
+                            .is_block_considered_remote(serialized_block.session_id, ctx),
                     });
                 } else if let BlockType::BootstrapVisible(serialized_block) = block_type {
                     // Re-compute the focus after the visible bootstrap block has completed.
                     self.redetermine_terminal_focus(ctx);
                     ctx.emit(Event::BlockCompleted {
                         block: serialized_block.clone(),
-                        is_local: !self.is_block_considered_remote(
-                            serialized_block.session_id,
-                            None,
-                            ctx,
-                        ),
+                        is_local: !self
+                            .is_block_considered_remote(serialized_block.session_id, ctx),
                     });
                 }
 
@@ -4862,19 +3844,6 @@ impl TerminalView {
                 // For now, this event is only used for telemetry. It may also
                 // be useful to request attention if the user's session starts
                 //receiving background output, or to auto-scroll it.
-            }
-            ModelEvent::PreInteractiveSSHSession => {}
-            ModelEvent::SSH(remote_shell) => {
-                if let Some(shell) = ShellType::from_name(remote_shell) {
-                    if shell.is_fully_supported_remotely() {
-                        // Start a bootstrap timer for the SSH session, so we can log when the session
-                        // takes too long to initialize
-                        self.start_bootstrap_timer(BOOTSTRAP_FAILED_DURATION, ctx);
-                    }
-                }
-            }
-            ModelEvent::SSHControlMasterError => {
-                self.handle_control_master_error(ctx);
             }
             ModelEvent::BlockMetadataReceived(block_metadata_received_event) => {
                 let block_metadata = &block_metadata_received_event.block_metadata;
@@ -5113,81 +4082,6 @@ impl TerminalView {
                     self.redetermine_global_focus(ctx);
                 }
             }
-            ModelEvent::TmuxControlModeReady { .. } => {
-                self.trigger_subshell_bootstrap(None, ctx);
-            }
-            ModelEvent::DetectedEndOfSshLogin(check_type) => {
-                self.handle_detected_end_of_ssh_login(check_type, ctx);
-            }
-            ModelEvent::RemoteWarpificationIsUnavailable(reason) => {
-                self.handle_remote_warpification_is_unavailable(reason.clone(), ctx);
-            }
-            ModelEvent::SshTmuxInstaller(tmux_installation) => {
-                self.warpify_state
-                    .set_tmux_installation_state(*tmux_installation);
-            }
-            ModelEvent::TmuxInstallFailed { line, command } => {
-                let system_details = self
-                    .warpify_state
-                    .ssh_block_state()
-                    .and_then(|s| s.get_system_details(ctx));
-                self.warpify_state.abort_ssh_warpify_timeout();
-                self.add_ssh_error_block(
-                    WarpificationUnavailableReason::TmuxInstallFailed {
-                        system_details,
-                        line: Some(line.to_string()),
-                        command: Some(command.to_string()),
-                    },
-                    ctx,
-                );
-            }
-            ModelEvent::ExecutedInBandCommand(event) => {
-                // TODO(vorporeal): Figure out a way to not need the terminal view involved
-                // in this flow.
-                let active_session_id = self.active_block_session_id();
-                if let Some(active_session_id) = active_session_id {
-                    self.sessions.update(ctx, |sessions, _ctx| {
-                        sessions.handle_executed_command_event(active_session_id, event.clone());
-                    });
-                }
-            }
-            ModelEvent::InitSubshell(event) => {
-                let shell_type = event.shell_type;
-                self.trigger_subshell_bootstrap(Some(shell_type), ctx);
-            }
-            ModelEvent::InitSsh(event) => {
-                let shell_type = event.shell_type;
-                let uname = event.uname.as_ref().unwrap_or(&String::default()).clone();
-                self.continue_warpify_ssh_session(&uname, shell_type, ctx);
-            }
-            ModelEvent::SourcedRcFileInSubshell(event) => {
-                let shell_type = event.shell_type;
-                let uname = event.uname.clone();
-                let disable_tmux = event.tmux == Some(false);
-
-                ctx.spawn(
-                    async {
-                        warpui::r#async::Timer::after(*TRIGGER_RC_FILE_SUBSHELL_BOOTSTRAP_DELAY)
-                            .await
-                    },
-                    move |me, _, ctx| {
-                        let uname = uname.to_owned().unwrap_or_default();
-                        let (is_ssh, is_tmux_control_mode_active) = {
-                            let model = me.model.lock();
-                            (model.is_ssh_block(), model.tmux_control_mode_active())
-                        };
-                        // To simplify the implementation, we do not support warpifying while SSH-warpified.
-                        if is_tmux_control_mode_active {
-                            return;
-                        }
-                        if is_ssh && !disable_tmux {
-                            me.continue_warpify_ssh_session(&uname, shell_type, ctx);
-                        } else {
-                            me.trigger_subshell_bootstrap(Some(shell_type), ctx);
-                        }
-                    },
-                );
-            }
             ModelEvent::PromptUpdated => {
                 self.input.update(ctx, |input, ctx| {
                     input.notify_and_notify_children(ctx);
@@ -5196,21 +4090,6 @@ impl TerminalView {
             ModelEvent::HonorPS1OutOfSync => {}
             ModelEvent::Typeahead => {
                 self.handle_typeahead_event(ctx);
-            }
-            ModelEvent::Handler(AnsiHandlerEvent::InitShell {
-                pending_session_info,
-            }) => {
-                // The remote confirmed a subshell bootstrap is starting. Hide the
-                // original long-running block now so the user doesn't see the
-                // bootstrap payload echoed into it.
-                if pending_session_info.subshell_info.is_some() {
-                    let show_debug_block = BlockVisibilitySettings::as_ref(ctx)
-                        .should_show_ssh_block
-                        .value();
-                    if !show_debug_block {
-                        self.update_long_running_ssh_block_with_lock(|block| block.hide());
-                    }
-                }
             }
             ModelEvent::Handler(_) => {}
             ModelEvent::SelectedTextChanged => {
@@ -5275,7 +4154,7 @@ impl TerminalView {
                     });
                 }
             }
-            ModelEvent::ExitShell { .. } => {}
+            ModelEvent::ExecutedInBandCommand(_) => {}
         }
     }
 
@@ -5291,6 +4170,15 @@ impl TerminalView {
         let Some(notification) = parse_event(title, body) else {
             return;
         };
+
+        let detected_agent = {
+            let model = self.model.lock();
+            self.detect_cli_agent_from_model(&model, ctx)
+                .map(|(agent, _)| agent)
+        };
+        if detected_agent != Some(notification.agent) {
+            return;
+        }
 
         if !is_agent_supported(&notification.agent) {
             return;
@@ -5329,7 +4217,6 @@ impl TerminalView {
         let listener = ctx.add_model(|ctx| {
             CLIAgentSessionListener::new(view_id, agent, &model_events_handle, ctx)
         });
-        let remote_host = self.active_session_remote_host(ctx);
         let should_auto_toggle_input =
             *CLIAgentSettings::as_ref(ctx).auto_open_rich_input_on_cli_agent_start;
         // Seed context from the event that caused registration before the
@@ -5342,7 +4229,6 @@ impl TerminalView {
                 notification.project.clone(),
                 notification.session_id.clone(),
                 notification.payload.plugin_version.clone(),
-                remote_host,
                 should_auto_toggle_input,
                 listener,
                 ctx,
@@ -5548,11 +4434,6 @@ impl TerminalView {
 
         self.update_incompatible_configuration_banner(session.shell().plugins(), ctx);
 
-        if let Some(subshell_info) = session.subshell_info() {
-            self.warpify_state
-                .add_subshell_separator(subshell_info, self.model.clone(), ctx);
-        }
-
         self.is_login_shell_bootstrapped = true;
         self.hide_slow_bootstrap_banner(ctx);
 
@@ -5578,12 +4459,6 @@ impl TerminalView {
             },
         );
 
-        // If we were waiting for a successful warpification, it's come. Stop the timeout.
-        self.warpify_state.abort_ssh_warpify_timeout();
-
-        if bootstrap_event.subshell_info.is_some() {
-            self.add_bootstrap_success_block(bootstrap_event, ctx);
-        }
         self.any_session_contains_restored_remote_blocks = self.contains_restored_remote_blocks();
         self.any_session_contains_remote_blocks |= self.active_block_is_considered_remote(ctx);
 
@@ -5661,7 +4536,6 @@ impl TerminalView {
         self.insert_rich_content(
             None,
             current_block_view_handle,
-            None,
             RichContentInsertionPosition::Append {
                 insert_below_long_running_block: false,
             },
@@ -5689,7 +4563,7 @@ impl TerminalView {
         let inverted = input_mode.is_inverted_blocklist();
         self.model
             .lock()
-            .selection_to_string(semantic_selection, inverted, ctx)
+            .selection_to_string(semantic_selection, inverted)
     }
 
     /// Gets the selected text from the terminal input editor, if any.
@@ -5818,12 +4692,7 @@ impl TerminalView {
         session_metadata.set_git_branches(git_branches.iter().flatten().map(|s| s.as_str()));
 
         // https://github.com/warpdotdev/command-corrections/blob/df7848d4fb3da7883623e959889a296a07d88053/src/rules/cd/mod.rs#L31-L36
-        // We don't currently support dynamic rules over SSH, so we should not attempt to correct commands if
-        // inside ssh session.
-        let is_ssh_command = SshWarpifyCommand::matches(input).is_some();
-        if is_ssh_command {
-            return vec![];
-        }
+
         if FeatureFlag::CommandCorrectionsHistoryRule.is_enabled() {
             correct_command(command, &session_metadata, std::iter::empty())
         } else {
@@ -5833,20 +4702,6 @@ impl TerminalView {
                 DEFAULT_IGNORED_RULES_FOR_COMMAND_CORRECTIONS.into_iter(),
             )
         }
-    }
-
-    fn write_init_subshell_bytes_to_pty(
-        &mut self,
-        shell_type: Option<ShellType>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let session_id = crate::terminal::bootstrap::generate_session_id();
-        self.model.lock().register_session_id(session_id);
-        self.clear_line_editor_and_write_to_pty(
-            init_subshell_command(shell_type, session_id, ctx).into_bytes(),
-            ctx,
-        );
-        self.write_to_pty(vec![escape_sequences::C0::CR], ctx);
     }
 
     /// If a command correction exists, generate the command correction banner.
@@ -6151,7 +5006,7 @@ impl TerminalView {
     /// Will send telemetry if the current session is not bootstrapped and will show a banner to
     /// the user if this is the first bootstrap in the session.
     fn on_bootstrap_failed_timer_complete(&mut self, _: (), ctx: &mut ViewContext<Self>) {
-        let (is_ssh, shell) = {
+        let shell = {
             let model = self.model.lock();
 
             // If we did actually bootstrap, or if the session is no longer usable
@@ -6160,21 +5015,12 @@ impl TerminalView {
                 return;
             }
 
-            let is_ssh = model.has_pending_ssh_session();
-            let shell = model
+            model
                 .pending_shell_type()
-                .map_or("unknown", |shell| shell.name());
-
-            (is_ssh, shell)
+                .map_or("unknown", |shell| shell.name())
         };
 
-        log::warn!("Bootstrapping failed for shell {shell:?} on ssh {is_ssh}");
-
-        // Unhide the long-running block that was hidden at the start of
-        // subshell bootstrap so the user can see the session output again.
-        self.update_long_running_ssh_block_with_lock(|block| {
-            block.unhide();
-        });
+        log::warn!("Bootstrapping failed for shell {shell:?}");
 
         // Send the bootstrapping slow event synchronously to ensure that we don't drop
         // the event if the user quits the app before the event queue is flushed and then
@@ -6489,11 +5335,11 @@ impl TerminalView {
 
     fn copy(&mut self, ctx: &mut ViewContext<Self>) {
         let semantic_selection = SemanticSelection::as_ref(ctx);
-        if let Some(selected) = self.model.lock().selection_to_string(
-            semantic_selection,
-            self.is_inverted_blocklist(ctx),
-            ctx,
-        ) {
+        if let Some(selected) = self
+            .model
+            .lock()
+            .selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx))
+        {
             if !selected.is_empty() {
                 ctx.clipboard()
                     .write(ClipboardContent::plain_text(selected));
@@ -7155,7 +6001,7 @@ impl TerminalView {
 
         let semantic_selection = SemanticSelection::as_ref(ctx);
         let selection_string =
-            model.selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx), ctx);
+            model.selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx));
         if selection_string.is_some() {
             menu_items.push(
                 MenuItemFields::new("Copy")
@@ -7351,7 +6197,7 @@ impl TerminalView {
                 let semantic_selection = SemanticSelection::as_ref(ctx);
                 self.model
                     .lock()
-                    .selection_to_string(semantic_selection, false, ctx)
+                    .selection_to_string(semantic_selection, false)
                     .filter(|text| !text.is_empty())
             };
 
@@ -7561,7 +6407,7 @@ impl TerminalView {
         let semantic_selection = SemanticSelection::as_ref(ctx);
         let model = self.model.lock();
         if let Some(selected) =
-            model.selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx), ctx)
+            model.selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx))
         {
             selection_settings.update(ctx, |selection_settings, ctx| {
                 selection_settings
@@ -7900,18 +6746,6 @@ impl TerminalView {
         self.model.lock().blocklist_has_been_cleared = true;
         ctx.emit(Event::BlockListCleared);
 
-        // If we're currently in a subshell, add another flag to indicate that because we just
-        // cleared the existing one.
-        if let Some(session) = self
-            .active_block_session_id()
-            .and_then(|id| self.sessions.as_ref(ctx).get(id))
-        {
-            if let Some(info) = session.subshell_info() {
-                self.warpify_state
-                    .add_subshell_separator(info, self.model.clone(), ctx);
-            }
-        }
-
         // appear active for the terminal view anymore.
         // No more restored blocks, since we just cleared the buffer
         log::info!("Clearing buffer.  resetting any_session_contains_restored_remote_blocks");
@@ -8157,7 +6991,7 @@ impl TerminalView {
         self.find_bar.update(ctx, |view, ctx| {
             let semantic_selection = SemanticSelection::as_ref(ctx);
             if let Some(selected) =
-                model.selection_to_string(semantic_selection, inverted_blocklist, ctx)
+                model.selection_to_string(semantic_selection, inverted_blocklist)
             {
                 if !selected.is_empty() {
                     view.set_query_text(selected.as_str(), ctx);
@@ -8574,7 +7408,7 @@ impl TerminalView {
                     && (!has_input || !model.block_list().is_bootstrapping_precmd_done()))
                 || !self.selected_blocks.is_empty()
                 || model
-                    .selection_to_string(SemanticSelection::as_ref(ctx), false, ctx)
+                    .selection_to_string(SemanticSelection::as_ref(ctx), false)
                     .is_some_and(|text| !text.is_empty())
         };
         if should_focus_terminal {
@@ -8599,11 +7433,10 @@ impl TerminalView {
             let semantic_selection = SemanticSelection::as_ref(ctx);
             // Note: we purposely separate this expression here, to avoid locking the TerminalModel for the duration of the `if let`
             // block, since downstream functions may need the lock (`Input::insert_internal`).
-            let selected_text = self.model.lock().selection_to_string(
-                semantic_selection,
-                self.is_inverted_blocklist(ctx),
-                ctx,
-            );
+            let selected_text = self
+                .model
+                .lock()
+                .selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx));
             if let Some(selected_text) = selected_text {
                 // We put everything from the selection into the input box, even
                 // if it includes non-printable characters. Note that this is
@@ -8724,7 +7557,7 @@ impl TerminalView {
             let semantic_selection = SemanticSelection::as_ref(ctx);
             let model = self.model.lock();
             if let Some(selected_text) =
-                model.selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx), ctx)
+                model.selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx))
             {
                 ctx.clipboard()
                     .write(ClipboardContent::plain_text(selected_text));
@@ -9364,25 +8197,6 @@ impl TerminalView {
         }
     }
 
-    fn handle_controlmaster_error_banner_event(
-        &mut self,
-        event: &BannerEvent<TerminalAction>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        match event {
-            BannerEvent::Dismiss { .. } => {
-                self.control_master_error_banner_state.is_open = false;
-                ctx.notify();
-            }
-            BannerEvent::Action(_) => {
-                #[cfg(debug_assertions)]
-                unimplemented!(
-                    "Control master error banner does not yet support handling terminal actions"
-                );
-            }
-        }
-    }
-
     fn open_block_list_context_menu_via_keybinding(&mut self, ctx: &mut ViewContext<Self>) {
         if let Some(block_index) = self.selected_blocks.tail() {
             // We are manually putting the selected block in the hover state
@@ -9418,7 +8232,6 @@ impl TerminalView {
                 }
             }
         } else if self.is_long_running() {
-            self.on_ssh_warpification_key_event(None, ctx);
             let sequence =
                 EscCodes::build_escape_sequence(self.model.lock().deref(), &[EscCodes::ARROW_UP]);
             self.write_user_bytes_to_pty(sequence, ctx);
@@ -9883,15 +8696,6 @@ impl TerminalView {
         session.launch_data().cloned()
     }
 
-    fn spawning_command_for_subshell_sessions(
-        &self,
-        app: &AppContext,
-    ) -> HashMap<SessionId, SubshellSource> {
-        self.sessions
-            .as_ref(app)
-            .spawning_command_for_subshell_sessions()
-    }
-
     fn is_waterfall_gap_mode(&self, model: &TerminalModel, app: &AppContext) -> bool {
         let input_mode = *InputModeSettings::as_ref(app).input_mode.value();
         self.viewport_state(model.block_list(), input_mode, app)
@@ -9933,8 +8737,6 @@ impl TerminalView {
             selected_blocks: self.selected_blocks.clone(),
             input_box_element_key: self.input.as_ref(app).save_position_id(),
             terminal_view_id: self.view_id,
-            spawning_command_for_subshell_sessions: self
-                .spawning_command_for_subshell_sessions(app),
             obfuscate_secrets: get_secret_obfuscation_mode(app),
             hovered_secret: self.hovered_secret,
             horizontal_clipped_scroll_state: self.horizontal_clipped_scroll_state.clone(),
@@ -10272,13 +9074,6 @@ impl TerminalView {
             );
         }
 
-        for (banner_id, state) in &self.inline_banners_state.ssh_banners {
-            inline_banners.insert(
-                *banner_id,
-                render_inline_ssh_wrapper_banner(state, appearance),
-            );
-        }
-
         if let AliasExpansionBanner::Open { state } =
             &self.inline_banners_state.alias_expansion_banner
         {
@@ -10411,25 +9206,6 @@ impl TerminalView {
 
         let inline_banners = self.render_inline_banners(appearance, app);
 
-        let mut subshell_separators = HashMap::new();
-
-        for (id, command) in self.warpify_state.get_subshell_separators() {
-            subshell_separators.insert(*id, render_subshell_separator(command.clone(), appearance));
-        }
-
-        // Currently, it is assumed that only the active block can have a block banner, which
-        // implies that there can only be one at a time. This assumption can be relaxed once we
-        // have an actual use case for that.
-        let block_banner = model
-            .block_list()
-            .active_block()
-            .block_banner()
-            .map(|banner| match banner {
-                WithinBlockBanner::WarpifyBanner(state) => {
-                    render_warpification_banner(state, appearance, app)
-                }
-            });
-
         let bookmarked_blocks: HashSet<_> = self.bookmarked_blocks.keys().copied().collect();
         let filtered_blocks: HashSet<_> = model.block_list().filtered_blocks();
 
@@ -10541,9 +9317,7 @@ impl TerminalView {
                 },
             ),
             inline_banners,
-            subshell_separators,
             selection_range,
-            block_banner,
             self.input_size_at_last_frame(app).unwrap_or_default(),
             None,
         );
@@ -11138,23 +9912,6 @@ impl TerminalView {
         }
     }
 
-    fn ssh_banner_action(&self, action: SSHBannerAction, ctx: &mut ViewContext<Self>) {
-        use SSHBannerAction::*;
-
-        match action {
-            LearnMore => {
-                ctx.open_url(links::USER_DOCS_URL);
-            }
-            Settings => {
-                if FeatureFlag::SSHTmuxWrapper.is_enabled() {
-                    ctx.emit(Event::OpenSettings(SettingsSection::Warpify));
-                } else {
-                    ctx.emit(Event::OpenSettings(SettingsSection::Features));
-                }
-            }
-        }
-    }
-
     // Invokes the on_next_frame_drawn API to time from the provided block started at to the moment
     // the frame is drawn.
     // It doesn't matter when this method is called, as long as it's before the next frame is drawn.
@@ -11168,16 +9925,15 @@ impl TerminalView {
             .and_then(|session_id| self.sessions.as_ref(ctx).get(session_id))
             .map(|session| {
                 let shell_name = session.shell().shell_type().name();
-                (session.is_legacy_ssh_session(), shell_name)
+                shell_name
             });
 
-        if let Some((is_ssh, shell)) = session_info {
+        if let Some(shell) = session_info {
             ctx.on_next_frame_drawn(move || {
                 log::debug!(
-                    "block latency: command={} shell={} is_ssh={} execution_ms={}",
+                    "block latency: command={} shell={} execution_ms={}",
                     block_latency_data.command,
                     shell,
-                    is_ssh,
                     block_latency_data.started_at.elapsed().as_millis()
                 );
             })
@@ -11239,18 +9995,8 @@ impl TerminalView {
         }
     }
 
-    /// Replace the terminal input buffer with the given command that is meant to open a subshell.
-    /// Set a flag that we should automatically bootstrap AKA "warpify" the subshell when we
-    /// receive the [`AfterBlockStarted`] event.
-    pub fn insert_subshell_command_and_bootstrap_if_supported(
-        &mut self,
-        command: &str,
-        shell_type: Option<ShellType>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        // If the shell type is not supported, it will be None.
-        self.pending_auto_bootstrap_shell_type = shell_type;
-
+    /// Prepare a command in this terminal's input editor.
+    pub fn prepare_command(&mut self, command: &str, ctx: &mut ViewContext<Self>) {
         self.input.update(ctx, |input, ctx| {
             input.replace_buffer_content(command, ctx);
         });
@@ -11266,7 +10012,6 @@ impl TerminalView {
     }
 
     fn drag_and_drop_files(&mut self, paths: &[String], ctx: &mut ViewContext<Self>) {
-        self.is_file_drop_target = false;
         if paths.is_empty() {
             return;
         }
@@ -11314,10 +10059,7 @@ impl TerminalView {
             return;
         };
 
-        let sshed = self.model.lock().is_warpified_ssh() || session.is_legacy_ssh_session();
-        if sshed && !paths.is_empty() && FeatureFlag::SshDragAndDrop.is_enabled() {
-            self.initiate_ssh_file_upload(paths, ctx);
-        } else {
+        {
             // For long-running commands in MSYS2/Git Bash on Windows, skip
             // conversion and shell escaping. Executables in git bash
             // aren't git bash _specific_, they still expect paths in
@@ -11351,190 +10093,6 @@ impl TerminalView {
         }
     }
 
-    pub fn initiate_ssh_file_upload(&self, paths: &[String], ctx: &mut ViewContext<Self>) {
-        let remote_pwd = self.pwd();
-        if let Some(ssh_connection_info) = self.ssh_session_info(ctx) {
-            let Some(ref ssh_host) = ssh_connection_info.host else {
-                return;
-            };
-            self.ssh_file_upload.update(ctx, |file_upload, ctx| {
-                file_upload.start_file_upload(
-                    ssh_host,
-                    paths,
-                    &remote_pwd,
-                    &ssh_connection_info,
-                    ctx,
-                )
-            });
-        }
-    }
-
-    pub fn propagate_password_request(&mut self, ctx: &mut ViewContext<Self>) {
-        ctx.emit(Event::FileUploadPasswordPending)
-    }
-
-    pub fn propagate_upload_finished_event(
-        &mut self,
-        exit_code: ExitCode,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        ctx.emit(Event::FileUploadFinished(exit_code))
-    }
-
-    fn ssh_session_info(&self, ctx: &ViewContext<Self>) -> Option<InteractiveSshCommand> {
-        let session = self
-            .active_block_session_id()
-            .and_then(|session_id| self.sessions.as_ref(ctx).get(session_id))?;
-        session
-            .as_ref()
-            .subshell_info()
-            .as_ref()
-            .and_then(|info| info.ssh_connection_info.clone())
-    }
-
-    fn warpify_ssh_session(&mut self, ctx: &mut ViewContext<Self>) {
-        self.warpify_state.set_shell_detection_in_progress();
-        self.begin_ssh_warpify_timeout(SSH_WARPIFY_TIMEOUT_DURATION, ctx);
-        self.clear_line_editor_and_write_to_pty(
-            convert_script_to_one_line(&begin_warpify_ssh_session_command(ctx)).into_bytes(),
-            ctx,
-        );
-    }
-
-    fn continue_warpify_ssh_session(
-        &mut self,
-        uname: &str,
-        shell_type: ShellType,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        self.warpify_state.set_shell_type(&shell_type);
-        self.model.lock().set_pending_warp_initiated_control_mode();
-        if let Some(script) = warpify_ssh_session_command(uname, shell_type, ctx) {
-            self.clear_line_editor_and_write_to_pty_with_mac_workaround_hack(
-                convert_script_to_one_line(&script).into_bytes(),
-                ctx,
-            );
-        } else {
-            self.add_ssh_error_block(
-                WarpificationUnavailableReason::UnsupportedShell {
-                    shell_name: shell_type.name().to_string(),
-                },
-                ctx,
-            );
-        }
-    }
-
-    fn install_tmux_and_warpify(
-        &mut self,
-        ctx: &mut ViewContext<Self>,
-        install_method: &TmuxInstallMethod,
-    ) {
-        let install_with_root_method = install_method.should_use_package_manager;
-        let install_script = &install_method.script;
-        self.model
-            .lock()
-            .set_pending_warp_initiated_control_mode_with_install_tmux(install_with_root_method);
-        self.clear_line_editor_and_write_to_pty(
-            convert_script_to_one_line(install_script).into_bytes(),
-            ctx,
-        );
-    }
-
-    fn begin_ssh_warpify_timeout(&mut self, duration: Duration, ctx: &mut ViewContext<Self>) {
-        let timeout_id = self.warpify_state.replace_timeout_id();
-        let active_block_id = self.model.lock().block_list().active_block_id().clone();
-        let system_details = self
-            .warpify_state
-            .ssh_block_state()
-            .and_then(|s| s.get_system_details(ctx))
-            .to_owned();
-        self.warpify_state.add_ssh_warpify_timeout_handle(ctx.spawn(
-            async move {
-                Timer::after(duration).await;
-                (timeout_id, active_block_id, system_details)
-            },
-            |terminal_view, (timeout_id, active_block_id, system_details), ctx| {
-                let is_shell_detection =
-                    terminal_view.warpify_state.is_shell_detection_in_progress();
-                if timeout_id == terminal_view.warpify_state.timeout_id()
-                    && terminal_view.model.lock().block_list().active_block_id() == &active_block_id
-                {
-                    terminal_view.add_ssh_error_block(
-                        WarpificationUnavailableReason::Timeout {
-                            is_tmux_install: false,
-                            is_shell_detection,
-                            system_details,
-                        },
-                        ctx,
-                    );
-                }
-            },
-        ));
-    }
-
-    fn handle_detected_end_of_ssh_login(
-        &mut self,
-        check_type: &SshLoginStatus,
-        ctx: &mut ViewContext<TerminalView>,
-    ) {
-        match check_type {
-            SshLoginStatus::RecheckBeforeWarpifying => {
-                // After we receive a line of output from ssh that is NOT prompting for user input (unlike "Enter passphrase: "),
-                // we wait and repeat the check after a small delay in case the state returned to something that's user-input bound.
-                // For example, say the output that kicked off this event was "Permission denied, please try again." and
-                // ssh will subsequently re-prompt for user input. We want to avoid assuming that ssh authentication is completed until
-                // we confirm twice that user input is not currently being requested.
-                //
-                // Note: 100ms is an estimate, not backed by any particular technical happenings.
-                let active_block_id = self.model.lock().block_list().active_block_id().clone();
-                ctx.spawn(
-                    async {
-                        warpui::r#async::Timer::after(Duration::from_secs(3)).await;
-                        active_block_id
-                    },
-                    move |terminal_view, active_block_id, _| {
-                        let mut model = terminal_view.model.lock();
-                        if model.block_list().active_block_id() == &active_block_id {
-                            model.check_for_end_of_ssh_login(true);
-                        }
-                    },
-                );
-            }
-            SshLoginStatus::ReadyToWarpify => {
-                // After the confirmation check, we are confident enough to auto-warpify or offer warpification.
-                let Some(command) = &self.warpify_state.get_pending_ssh_command() else {
-                    return;
-                };
-                let ssh_host = &self.warpify_state.get_pending_ssh_host();
-
-                let shell_family = self.shell_family(ctx);
-                let warpify_settings = WarpifySettings::as_ref(ctx);
-
-                let ssh_interactive_session_event = evaluate_warpify_ssh_host(
-                    command,
-                    ssh_host.as_deref(),
-                    shell_family,
-                    warpify_settings,
-                );
-
-                if let SshInteractiveSessionDetected::ShouldPromptWarpification {
-                    ref host,
-                    ref command,
-                } = ssh_interactive_session_event
-                {
-                    if FeatureFlag::WarpifyFooter.is_enabled() {
-                        self.show_warpify_footer(
-                            WarpificationMode::ssh(command.clone(), host.to_owned()),
-                            ctx,
-                        );
-                    } else {
-                        self.add_ssh_warpify_prompt(command, host.to_owned(), ctx)
-                    }
-                }
-            }
-        }
-    }
-
     /// Parses the shell launch data and sets the necessary fields so a shell
     /// indicator is rendered in the tab bar and pane header. Does nothing on
     /// non-Windows platforms.
@@ -11561,20 +10119,6 @@ impl TerminalView {
 
     pub fn shell_indicator_type(&self) -> Option<ShellIndicatorType> {
         self.shell_indicator_type
-    }
-
-    /// Shows the warpify footer for a detected subshell/SSH command.
-    fn show_warpify_footer(&mut self, mode: WarpificationMode, ctx: &mut ViewContext<Self>) {
-        let model = self.model.lock();
-
-        // Don't show the warpify footer when an agent is monitoring the command either.
-
-        drop(model);
-
-        self.use_agent_footer.update(ctx, |footer, ctx| {
-            footer.set_warpify_mode(mode, ctx);
-        });
-        self.maybe_show_use_agent_footer_in_blocklist(ctx);
     }
 
     fn show_initialization_block(&mut self) {
@@ -11609,7 +10153,7 @@ impl TypedActionView for TerminalView {
                 let semantic_selection = SemanticSelection::as_ref(ctx);
                 let model = self.model.lock();
                 model
-                    .selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx), ctx)
+                    .selection_to_string(semantic_selection, self.is_inverted_blocklist(ctx))
                     .map_or(Empty, |selected| {
                         Custom(AccessibilityContent::new_without_help(
                             selected,
@@ -11743,10 +10287,7 @@ impl TypedActionView for TerminalView {
                 "Showed initialization block",
                 WarpA11yRole::TextareaRole,
             )),
-            ShowWarpifySettings => Custom(AccessibilityContent::new_without_help(
-                "Opened Warpify Settings",
-                WarpA11yRole::ButtonRole,
-            )),
+
             InsertCommandCorrection { .. }
             | BlockListContextMenu(_)
             | CloseContextMenu
@@ -11783,18 +10324,12 @@ impl TypedActionView for TerminalView {
             | TypedCharacters(_)
             | UserInputSequence(_)
             | ControlSequence(_)
-            | TriggerSubshellBootstrap
-            | ShowSubshellBanner(_)
-            | DismissWarpifyBanner(_)
             | OpenBlockListContextMenu
             | AliasExpansionBanner(_)
             | VimModeBanner(_)
             | InsertMostRecentCommandCorrection
             | ImportSettings
             | DragAndDropFiles(_)
-            | WarpifySSHSession
-            | ShowWarpifySshBanner(_, _)
-            | NotifySshErrorBlock(_)
             | ToggleBlockFilterOnSelectedOrLastBlock(_)
             | SetMarkedText { .. }
             | ClearMarkedText => ActionAccessibilityContent::from_debug(),
@@ -11815,11 +10350,8 @@ impl TypedActionView for TerminalView {
             | InputContextMenuItem(_)
             | NotificationsDiscoveryBanner(_)
             | NotificationsErrorBanner(_)
-            | LegacySSHBanner(_)
             | ToggleSnackbarInActivePane
             | HyperlinkClick { .. }
-            | StartFileDropTarget
-            | StopFileDropTarget
             | RunNativeShellCompletions { .. }
             | DeleteAttachment { .. }
             | OpenCLIAgentRichInput
@@ -12006,7 +10538,6 @@ impl TypedActionView for TerminalView {
             NotificationsDiscoveryBanner(action) => {
                 self.notifications_discovery_banner_action(*action, ctx)
             }
-            LegacySSHBanner(action) => self.ssh_banner_action(*action, ctx),
             JumpToBookmark(index) => self.jump_to_bookmark(*index, ctx),
             InsertCommandCorrection { correction } => {
                 self.insert_command_correction(correction, ctx);
@@ -12030,35 +10561,6 @@ impl TypedActionView for TerminalView {
             #[cfg(feature = "local_fs")]
             OpenBlockListContextMenu => self.open_block_list_context_menu_via_keybinding(ctx),
 
-            TriggerSubshellBootstrap => self.trigger_subshell_bootstrap(None, ctx),
-            ShowSubshellBanner(command) => {
-                // Abort handle is no longer needed since we've waited the 1s already.
-                self.warpify_state.take_subshell_banner_abort_handle();
-
-                let warpify_keybinding =
-                    keybinding_name_to_keystroke("terminal:warpify_subshell", ctx);
-                self.show_warpify_banner(
-                    WarpificationMode::subshell(command.to_owned()),
-                    "Subshell",
-                    "subshell",
-                    warpify_keybinding,
-                    ctx,
-                );
-            }
-            ShowWarpifySshBanner(command, host) => {
-                let warpify_keybinding =
-                    keybinding_name_to_keystroke("terminal:warpify_ssh_session", ctx);
-                self.show_warpify_banner(
-                    WarpificationMode::ssh(command.to_string(), host.to_owned()),
-                    "SSH Session",
-                    "SSH session",
-                    warpify_keybinding,
-                    ctx,
-                );
-            }
-            DismissWarpifyBanner(remember) => {
-                self.dismiss_warpify_banner(remember, ctx);
-            }
             InsertMostRecentCommandCorrection => self.insert_most_recent_command_correction(ctx),
             AliasExpansionBanner(action) => self.alias_expansion_banner_action(*action, ctx),
             OpenBlockFilterEditor(block_index) => {
@@ -12081,40 +10583,9 @@ impl TypedActionView for TerminalView {
             DragAndDropFiles(paths) => {
                 self.drag_and_drop_files(paths, ctx);
             }
-            WarpifySSHSession => self.add_ssh_warpifying_block(ctx),
-            NotifySshErrorBlock(action) => {
-                if let Some(SshBlockState::Error {
-                    handle: ssh_error_block_handle,
-                }) = self.warpify_state.ssh_block_state()
-                {
-                    ssh_error_block_handle.update(ctx, |error_block, ctx| {
-                        error_block.handle_action(action, ctx);
-                    });
-                }
-            }
-
             HyperlinkClick(hyperlink) => {
                 ctx.notify();
                 ctx.open_url(&hyperlink.url);
-            }
-            StartFileDropTarget => {
-                let Some(session) = self
-                    .active_block_session_id()
-                    .and_then(|session_id| self.sessions.as_ref(ctx).get(session_id))
-                else {
-                    return;
-                };
-                let sshed = self.model.lock().is_warpified_ssh() || session.is_legacy_ssh_session();
-                if sshed && !self.is_file_drop_target {
-                    self.is_file_drop_target = true;
-                    ctx.notify();
-                }
-            }
-            StopFileDropTarget => {
-                if self.is_file_drop_target {
-                    self.is_file_drop_target = false;
-                    ctx.notify();
-                }
             }
             RunNativeShellCompletions {
                 buffer_text,
@@ -12132,7 +10603,6 @@ impl TypedActionView for TerminalView {
             ClearMarkedText => self.clear_marked_text_on_terminal(ctx),
             ShowInitializationBlock => self.show_initialization_block(),
 
-            ShowWarpifySettings => ctx.emit(Event::OpenSettings(SettingsSection::Warpify)),
             DeleteAttachment { index: _ } => {}
 
             ToggleSessionRecording => {
@@ -12225,8 +10695,7 @@ impl View for TerminalView {
 
                 column.add_child(Shrinkable::new(1., output_area).finish());
 
-                if model.is_alt_screen_active() && self.should_render_use_agent_footer(&model, app)
-                {
+                if model.is_alt_screen_active() && self.should_render_use_agent_footer(app) {
                     column.add_child(ChildView::new(&self.use_agent_footer).finish());
                 }
 
@@ -12370,8 +10839,6 @@ impl View for TerminalView {
             && ContextFlag::ShowSlowShellStartupBanner.is_enabled()
         {
             stack.add_child(ChildView::new(&self.slow_bootstrap_banner).finish());
-        } else if self.control_master_error_banner_state.is_open {
-            stack.add_child(ChildView::new(&self.control_master_error_banner).finish());
         } else if self.is_incompatible_configuration_banner_open {
             stack.add_child(ChildView::new(&self.incompatible_configuration_banner).finish());
         } else if self.is_emacs_bindings_banner_open {
@@ -12432,33 +10899,14 @@ impl View for TerminalView {
         // Add a border above the input view when there's an overhanging block (or below in input at the top
         // mode).
 
-        if self.ssh_file_upload.as_ref(app).has_upload() {
-            stack.add_child(
-                Align::new(ChildView::new(&self.ssh_file_upload).finish())
-                    .bottom_right()
-                    .finish(),
-            );
-        }
-
-        let element = if !did_wrap_terminal_size {
+        if !did_wrap_terminal_size {
             wrap_in_terminal_size_element(
                 &self.resize_tx,
                 SavePosition::new(stack.finish(), &self.terminal_position_id()).finish(),
             )
         } else {
             SavePosition::new(stack.finish(), &self.terminal_position_id()).finish()
-        };
-
-        let final_element = if self.is_file_drop_target && FeatureFlag::SshDragAndDrop.is_enabled()
-        {
-            Container::new(element)
-                .with_foreground_overlay(appearance.theme().accent_overlay())
-                .finish()
-        } else {
-            element
-        };
-
-        final_element
+        }
     }
 
     fn on_window_transferred(
@@ -12548,30 +10996,6 @@ impl View for TerminalView {
                     context.set.insert(flags::CLI_AGENT_RICH_INPUT_CHIP_ENABLED);
                 }
             }
-        }
-
-        if let Some(WithinBlockBanner::WarpifyBanner(state)) =
-            model_lock.block_list().active_block().block_banner()
-        {
-            if state.is_ssh() {
-                context.set.insert("SshWarpificationBanner");
-            } else {
-                context.set.insert("SubshellBanner");
-            }
-        }
-
-        // Also set the warpify context when the footer (flag-gated replacement
-        // for the in-block banner) is active, so the ctrl-i keybinding works.
-        if let Some(warpify_mode) = self.use_agent_footer.as_ref(app).warpify_mode(app) {
-            if warpify_mode.is_ssh() {
-                context.set.insert("SshWarpificationBanner");
-            } else {
-                context.set.insert("SubshellBanner");
-            }
-        }
-
-        if let Some(SshBlockState::Error { .. }) = self.warpify_state.ssh_block_state() {
-            context.set.insert(SSH_ERROR_BLOCK_VISIBLE_KEY);
         }
 
         if self.current_repo_path.is_some() {
@@ -12722,16 +11146,13 @@ impl MenuPositioningProvider for TerminalViewMenuPositioningProvider {
 
 impl Drop for TerminalView {
     fn drop(&mut self) {
-        if let Some((is_bootstrapped, pending_shell, has_pending_ssh_session)) =
-            self.model.try_lock().map(|model| {
-                (
-                    model.block_list().is_bootstrapped(),
-                    model.pending_shell_type(),
-                    model.has_pending_ssh_session(),
-                )
-            })
-        {
-            if has_pending_ssh_session || !is_bootstrapped {
+        if let Some((is_bootstrapped, pending_shell)) = self.model.try_lock().map(|model| {
+            (
+                model.block_list().is_bootstrapped(),
+                model.pending_shell_type(),
+            )
+        }) {
+            if !is_bootstrapped {
                 // Only treat session abandonment as an error if the session was
                 // visible to the user at some point.  This filters out
                 // bootstrap "failures" such as oh-my-zsh prompting the user
@@ -12747,7 +11168,7 @@ impl Drop for TerminalView {
                 };
                 log::log!(
                     log_level,
-                    "Session abandoned before bootstrap for shell {pending_shell:?} on ssh {has_pending_ssh_session}"
+                    "Session abandoned before bootstrap for shell {pending_shell:?}"
                 );
 
                 let was_ever_visible = self.was_ever_visible;
@@ -12856,13 +11277,6 @@ pub fn cell_size_and_padding(
         padding_x_px: padding_x_px.into_pixels(),
         padding_y_px: padding_y_px.into_pixels(),
     }
-}
-
-fn command_first_word_and_suffix(command: &str) -> Option<(&str, &str)> {
-    let first_word = command.split_whitespace().next()?;
-    let word_start = command.find(first_word)?;
-    let rest = &command[word_start + first_word.len()..];
-    Some((first_word, rest))
 }
 
 /// Conditionally wrap a terminal element (altscreen / blocklist element) in a scrollable element.

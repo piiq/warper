@@ -390,8 +390,6 @@ pub struct PromptColors {
     pub input_prompt_kubernetes: ColorU,
     pub input_prompt_svn: ColorU,
     pub input_prompt_separator: ColorU,
-    pub input_prompt_subshell: ColorU,
-    pub input_prompt_ssh: ColorU,
 }
 
 impl From<WarpTheme> for PromptColors {
@@ -406,8 +404,6 @@ impl From<WarpTheme> for PromptColors {
             input_prompt_date: theme.terminal_colors().normal.cyan.into(),
             input_prompt_time: theme.terminal_colors().normal.red.into(),
             input_prompt_kubernetes: theme.terminal_colors().normal.cyan.into(),
-            input_prompt_ssh: theme.terminal_colors().normal.blue.into(),
-            input_prompt_subshell: theme.terminal_colors().normal.blue.into(),
             input_prompt_svn: theme.terminal_colors().normal.blue.into(),
             input_prompt_separator: theme.terminal_colors().normal.magenta.into(),
         }

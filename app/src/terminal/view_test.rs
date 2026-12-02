@@ -45,6 +45,137 @@ use crate::test_util::{add_window_with_terminal, assert_eventually};
 
 use super::*;
 
+#[test]
+fn early_cli_agent_notification_registers_listener_and_initial_metadata() {
+    App::test((), |mut app| async move {
+        initialize_app_for_terminal_view(&mut app);
+        for command in ["claude", "/usr/local/bin/claude", "./tools/claude"] {
+            let terminal = add_window_with_terminal(&mut app, None);
+            terminal.update(&mut app, |view, ctx| {
+                let session_id = SessionId::from(0);
+                view.sessions.update(ctx, |sessions, ctx| {
+                    sessions.initialize_bootstrapped_session(
+                        crate::terminal::model::session::SessionInfo::new_for_test()
+                            .with_id(session_id),
+                        vec![],
+                        None,
+                        ctx,
+                    );
+                });
+                view.active_block_metadata = Some(BlockMetadata::new(Some(session_id), None));
+                {
+                    let mut model = view.model.lock();
+                    model.simulate_cmd(command);
+                    let block = model.block_list_mut().active_block_mut();
+                    block.set_session_id(session_id);
+                    // Keep the command below the UI threshold regardless of test scheduling.
+                    block.set_command_start_time(Instant::now() + Duration::from_secs(60));
+                    assert!(block.is_executing());
+                    assert!(!block.is_active_and_long_running());
+                }
+
+                view.handle_cli_agent_notification(
+                    Some(CLI_AGENT_NOTIFICATION_SENTINEL),
+                    r#"{"v":1,"agent":"claude","event":"session_start","cwd":"/work/project","project":"project","session_id":"cli-session","plugin_version":"2.0.0"}"#,
+                    ctx,
+                );
+
+                let session = CLIAgentSessionsModel::as_ref(ctx)
+                    .session(view.view_id)
+                    .expect("an early local notification should register a session");
+                assert!(session.listener.is_some());
+                assert_eq!(session.agent, CLIAgent::Claude);
+                assert_eq!(session.session_context.cwd.as_deref(), Some("/work/project"));
+                assert_eq!(session.session_context.project.as_deref(), Some("project"));
+                assert_eq!(session.session_context.session_id.as_deref(), Some("cli-session"));
+                assert_eq!(session.plugin_version.as_deref(), Some("2.0.0"));
+            });
+        }
+    });
+}
+
+#[test]
+fn plain_shell_notifications_do_not_activate_cli_agent_integration() {
+    App::test((), |mut app| async move {
+        initialize_app_for_terminal_view(&mut app);
+        for command in [
+            "zsh",
+            "ssh example",
+            "docker exec -it example zsh",
+            "claude",
+        ] {
+            let terminal = add_window_with_terminal(&mut app, None);
+            terminal.update(&mut app, |view, ctx| {
+                let session_id = SessionId::from(0);
+                view.model
+                    .lock()
+                    .block_list_mut()
+                    .active_block_mut()
+                    .set_session_id(session_id);
+                view.sessions.update(ctx, |sessions, ctx| {
+                    sessions.initialize_bootstrapped_session(
+                        crate::terminal::model::session::SessionInfo::new_for_test()
+                            .with_id(session_id),
+                        vec![],
+                        None,
+                        ctx,
+                    );
+                });
+
+                view.model.lock().simulate_long_running_block(command, "");
+                view.active_block_metadata = Some(BlockMetadata::new(Some(session_id), None));
+                view.model
+                    .lock()
+                    .block_list_mut()
+                    .active_block_mut()
+                    .set_session_id(session_id);
+                {
+                    let model = view.model.lock();
+                    assert_eq!(
+                        view.detect_cli_agent_from_model(&model, ctx)
+                            .map(|(agent, _)| agent),
+                        (command == "claude").then_some(CLIAgent::Claude)
+                    );
+                }
+
+                view.handle_cli_agent_notification(
+                    Some(CLI_AGENT_NOTIFICATION_SENTINEL),
+                    r#"{"v":1,"agent":"claude","event":"session_start"}"#,
+                    ctx,
+                );
+                assert_eq!(
+                    CLIAgentSessionsModel::as_ref(ctx)
+                        .session(view.view_id)
+                        .is_some(),
+                    command == "claude",
+                    "{command}",
+                );
+
+                view.model.lock().finish_block();
+                CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+                    sessions.remove_session(view.view_id, ctx);
+                });
+                view.model
+                    .lock()
+                    .block_list_mut()
+                    .active_block_mut()
+                    .init_command(command);
+                view.handle_cli_agent_notification(
+                    Some(CLI_AGENT_NOTIFICATION_SENTINEL),
+                    r#"{"v":1,"agent":"claude","event":"session_start"}"#,
+                    ctx,
+                );
+                assert!(
+                    CLIAgentSessionsModel::as_ref(ctx)
+                        .session(view.view_id)
+                        .is_none(),
+                    "an unsubmitted {command} command must not accept notifications"
+                );
+            });
+        }
+    });
+}
+
 /// Test to verify that blocks created through normal execution
 /// have the correct local status set
 #[test]
@@ -87,57 +218,7 @@ fn test_create_new_block_with_local_status() {
             terminal.read(&app, |view, _ctx| !view.any_session_contains_remote_blocks),
             "No remote blocks should exist"
         );
-
-        // Now test with a remote session
-        terminal.update(&mut app, |view, _ctx| {
-            let mut model = view.model.lock();
-
-            // Create a new block with a remote session ID and remote_shell
-            model.init_shell(InitShellValue {
-                session_id: 1.into(),
-                shell: "bash".to_owned(),
-                user: "user".to_owned(),
-                hostname: "remote".to_owned(),
-                ..Default::default()
-            });
-            model.bootstrapped(BootstrappedValue {
-                shell: "bash".to_owned(),
-                ..Default::default()
-            });
-
-            // Create a block in the remote session
-            model.simulate_block("echo remote", "remote output");
-        });
-
-        // Verify block is non-local (remote)
-        assert_eventually!(
-            terminal.read(&app, |view, ctx| view
-                .active_block_is_considered_remote(ctx)),
-            "Block should be non-local (remote)"
-        );
-
-        // Remote blocks should be detected
-        assert_eventually!(
-            terminal.read(&app, |view, _ctx| view.any_session_contains_remote_blocks),
-            "Remote blocks should be detected"
-        );
     })
-}
-
-#[test]
-fn command_first_word_and_suffix_preserves_leading_whitespace() {
-    assert_eq!(
-        command_first_word_and_suffix("  myssh arg"),
-        Some(("myssh", " arg"))
-    );
-}
-
-#[test]
-fn command_first_word_and_suffix_handles_alias_without_args() {
-    assert_eq!(
-        command_first_word_and_suffix("  myssh"),
-        Some(("myssh", ""))
-    );
 }
 
 #[test]
@@ -302,8 +383,7 @@ fn test_insert() {
             terminal.update(app, |view, ctx| {
                 let semantic_selection = SemanticSelection::as_ref(ctx);
                 let model = view.model.lock();
-                let context_selected_text =
-                    model.selection_to_string(semantic_selection, false, ctx);
+                let context_selected_text = model.selection_to_string(semantic_selection, false);
                 assert_eq!(context_selected_text, expected_text);
             });
         };
@@ -593,11 +673,11 @@ fn test_alt_screen_select_with_sgr_mouse() {
         }));
 
         // No selection should've occurred as we aren't intercepting mouse events.
-        terminal.read(&app, |view, ctx| {
-            let selected_text =
-                view.model
-                    .lock()
-                    .selection_to_string(&semantic_selection, false, ctx);
+        terminal.read(&app, |view, _| {
+            let selected_text = view
+                .model
+                .lock()
+                .selection_to_string(&semantic_selection, false);
             assert_eq!(selected_text, None);
         });
 
@@ -653,12 +733,12 @@ fn test_alt_screen_select_with_sgr_mouse() {
         }));
 
         // This time we expect a selection since the Shift key had been held for this mouse drag.
-        terminal.read(&app, |view, ctx| {
+        terminal.read(&app, |view, _| {
             assert!(!view.is_selecting());
-            let selected_text =
-                view.model
-                    .lock()
-                    .selection_to_string(&semantic_selection, false, ctx);
+            let selected_text = view
+                .model
+                .lock()
+                .selection_to_string(&semantic_selection, false);
             assert_eq!(selected_text.as_ref().unwrap(), "JKLMNOPQRSTUVWXYZ[\\]^_`a");
         });
     })
@@ -2391,7 +2471,7 @@ fn submit_rich_input_and_collect_pty_writes(
                     input_state: CLIAgentInputState::Closed,
                     should_auto_toggle_input: false,
                     listener: None,
-                    remote_host: None,
+
                     plugin_version: None,
                     draft_text: None,
                     custom_command_prefix: None,
@@ -2422,7 +2502,7 @@ fn open_cli_agent_rich_input_for_agent(app: &mut App, agent: CLIAgent) -> ViewHa
                     input_state: CLIAgentInputState::Closed,
                     should_auto_toggle_input: false,
                     listener: None,
-                    remote_host: None,
+
                     plugin_version: None,
                     draft_text: None,
                     custom_command_prefix: None,
@@ -2539,7 +2619,7 @@ fn submit_without_auto_dismiss_keeps_rich_input_open() {
                         input_state: CLIAgentInputState::Closed,
                         should_auto_toggle_input: false,
                         listener: None,
-                        remote_host: None,
+
                         plugin_version: None,
                         draft_text: None,
                         custom_command_prefix: None,
@@ -2601,7 +2681,7 @@ fn submit_with_plugin_and_auto_toggle_keeps_rich_input_open() {
                         input_state: CLIAgentInputState::Closed,
                         should_auto_toggle_input: true,
                         listener: Some(listener),
-                        remote_host: None,
+
                         plugin_version: Some("1.0.0".to_owned()),
                         draft_text: None,
                         custom_command_prefix: None,
@@ -2655,7 +2735,7 @@ fn submit_with_plugin_but_auto_toggle_off_respects_auto_dismiss() {
                         input_state: CLIAgentInputState::Closed,
                         should_auto_toggle_input: true,
                         listener: Some(listener),
-                        remote_host: None,
+
                         plugin_version: Some("1.0.0".to_owned()),
                         draft_text: None,
                         custom_command_prefix: None,
@@ -2710,7 +2790,7 @@ fn status_blocked_auto_closes_rich_input() {
                         input_state: CLIAgentInputState::Closed,
                         should_auto_toggle_input: true,
                         listener: Some(listener),
-                        remote_host: None,
+
                         plugin_version: Some("1.0.0".to_owned()),
                         draft_text: None,
                         custom_command_prefix: None,
@@ -2785,7 +2865,7 @@ fn status_in_progress_auto_opens_rich_input_after_blocked() {
                         input_state: CLIAgentInputState::Closed,
                         should_auto_toggle_input: true,
                         listener: Some(listener),
-                        remote_host: None,
+
                         plugin_version: Some("1.0.0".to_owned()),
                         draft_text: None,
                         custom_command_prefix: None,
@@ -2875,7 +2955,7 @@ fn manual_dismiss_disables_auto_toggle_for_session() {
                         input_state: CLIAgentInputState::Closed,
                         should_auto_toggle_input: true,
                         listener: Some(listener),
-                        remote_host: None,
+
                         plugin_version: Some("1.0.0".to_owned()),
                         draft_text: None,
                         custom_command_prefix: None,

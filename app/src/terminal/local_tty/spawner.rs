@@ -116,7 +116,6 @@ pub fn run_local_terminal_smoke() -> Result<()> {
         shell_starter,
         start_dir: Some(std::env::current_dir().context("failed to read current directory")?),
         env_vars: HashMap::<OsString, OsString>::new(),
-        enable_ssh_wrapper: false,
         shell_debug_mode: false,
         honor_ps1: true,
         close_fds: true,
