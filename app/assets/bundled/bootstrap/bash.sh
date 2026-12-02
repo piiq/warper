@@ -426,14 +426,9 @@
  # then take over when we input these contents into the PTY. We also minimize
  # the side effects of doing this to give the user a seamless experience.
  #
- # Starting a shell happens before this string is evaluated, and that happens either
- # locally where we create a new PTY, or remotely, in a SSH wrapper. In both cases,
- # we use the --rcfile option so *no* startup files are evaluated. In our
- # custom rcfile, we turn off the line editor to work around a bug that
- # prevented us from reliably inputting our script. And then
- # we notify the terminal to input these characters in. For the remote case,
- # we actually start in an interactive non-login shell (i.e. it runs ~/.bashrc),
- # but it gets replaced by a new shell that we fully control.
+ # Warper starts the local PTY shell with --rcfile so startup files are deferred.
+ # The custom rcfile disables the line editor while the bootstrap script is sent
+ # and asks the terminal to send this script into the PTY.
  read -r -d '' WARP_BOOTSTRAP_VAR << 'EOM'
 #include bundled/bootstrap/bash_body.sh
 EOM

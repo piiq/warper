@@ -581,14 +581,6 @@ impl ShellType {
         }
     }
 
-    /// If true, Warp will bootstrap the shell if it's the login shell on the remote host.
-    pub fn is_fully_supported_remotely(&self) -> bool {
-        match self {
-            ShellType::Zsh | ShellType::Bash => true,
-            ShellType::Fish | ShellType::PowerShell => false,
-        }
-    }
-
     pub fn shell_command_to_get_executables(&self) -> &'static str {
         match self {
             ShellType::Bash => {

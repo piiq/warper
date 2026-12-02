@@ -12,6 +12,13 @@ use super::integration_tests;
 integration_tests! {
     // Test command execution works.
     test_single_command,
+    // Entered shells use ordinary terminal input and return to integrated command input.
+    test_plain_subshell_returns_to_integrated_shell,
+    // Shell startup must leave SSH resolution and user-supplied arguments unchanged.
+    #[cfg(unix)]
+    test_ssh_runs_without_integration_wrapper,
+    // Obsolete integration preferences must not prevent normal shell startup.
+    test_removed_integration_settings_are_ignored,
     // Test shell process terminates when session is closed.
     test_add_and_close_session,
     // Test powerlevel10k detection (via bootstrap script logic).
@@ -85,13 +92,6 @@ integration_tests! {
     // Disabled due to flakiness on CI.
     #[ignore]
     test_copy_rprompt_from_input_honor_ps1_enabled,
-
-    // Tests of subshell logic from bootstrap script.
-    test_can_bootstrap_local_bash_subshell,
-    test_can_bootstrap_local_zsh_subshell,
-    // Disabled due to flakiness on CI.
-    #[ignore]
-    test_can_bootstrap_local_fish_subshell,
 
     // Tests loading command history from shell histfile.
     test_command_search_loads_history,

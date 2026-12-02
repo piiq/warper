@@ -86,9 +86,6 @@ pub struct PtyOptions {
     /// Environment variables to add/override for the spawned PTY process.
     #[serde(default)]
     pub env_vars: HashMap<OsString, OsString>,
-    // Refers to the original SSH wrapper that uses ControlMaster and
-    // requires overwriting the user's SSH command at the shell layer.
-    pub enable_ssh_wrapper: bool,
     pub shell_debug_mode: bool,
     pub honor_ps1: bool,
     pub close_fds: bool,

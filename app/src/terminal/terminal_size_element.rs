@@ -76,29 +76,14 @@ impl Element for TerminalSizeElement {
         };
 
         if !handled_by_child {
-            if let Some(event_at_z_index) = event.at_z_index(z_index, ctx) {
-                match event_at_z_index {
-                    Event::DragFiles { location } => {
-                        if self.mouse_position_is_in_bounds(*location) {
-                            ctx.dispatch_typed_action(TerminalAction::StartFileDropTarget);
-                        } else {
-                            ctx.dispatch_typed_action(TerminalAction::StopFileDropTarget);
-                        }
-                        return true;
-                    }
-                    Event::DragFileExit => {
-                        ctx.dispatch_typed_action(TerminalAction::StopFileDropTarget);
-                        return true;
-                    }
-                    Event::DragAndDropFiles { paths, location } => {
-                        if self.mouse_position_is_in_bounds(*location) && !paths.is_empty() {
-                            let paths = paths.iter().map(ToOwned::to_owned).collect();
-                            ctx.dispatch_typed_action(TerminalAction::DragAndDropFiles(paths));
-                        }
-                        return true;
-                    }
-                    _ => {}
-                };
+            if let Some(Event::DragAndDropFiles { paths, location }) =
+                event.at_z_index(z_index, ctx)
+            {
+                if self.mouse_position_is_in_bounds(*location) && !paths.is_empty() {
+                    let paths = paths.iter().map(ToOwned::to_owned).collect();
+                    ctx.dispatch_typed_action(TerminalAction::DragAndDropFiles(paths));
+                }
+                return true;
             }
         }
         handled_by_child

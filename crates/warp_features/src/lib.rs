@@ -20,9 +20,6 @@ pub enum FeatureFlag {
     /// Does grid storage go forwards or backwards
     SequentialStorage,
 
-    /// If set, generators are executed in-band in all SSH sessions.
-    InBandGeneratorsForSSH,
-
     /// If set, generators are executed using cmd.exe on Windows.
     RunGeneratorsWithCmdExe,
 
@@ -83,9 +80,6 @@ pub enum FeatureFlag {
     /// Adds Alacritty as a supported terminal to import settings from.
     AlacrittySettingsImport,
 
-    /// Routes SSH sessions through the tmux-backed SSH wrapper.
-    SSHTmuxWrapper,
-
     /// Reduces the amount of horizontal padding in the blocklist
     /// from 20px to 16px.
     LessHorizontalTerminalPadding,
@@ -118,7 +112,6 @@ pub enum FeatureFlag {
     /// Adds avatar to the tab bar.
     AvatarInTabBar,
 
-    SshDragAndDrop,
     DragTabsToWindows,
 
     /// Enables multi-workspace selection.
@@ -216,9 +209,6 @@ pub enum FeatureFlag {
     /// Enables tab configs — user-definable TOML templates for launching custom tab layouts.
     TabConfigs,
 
-    /// Replaces the in-block warpification banner with a warpify footer.
-    WarpifyFooter,
-
     /// Gates the remote control chip and `/remote-control` slash command in the CLI agent footer.
     HOARemoteControl,
 
@@ -254,10 +244,7 @@ pub const DOGFOOD_FLAGS: &[FeatureFlag] = &[
     FeatureFlag::ToggleBootstrapBlock,
     FeatureFlag::RemoveAutosuggestionDuringTabCompletions,
     FeatureFlag::ResizeFix,
-    #[cfg(not(windows))]
-    FeatureFlag::SSHTmuxWrapper,
     FeatureFlag::LazySceneBuilding,
-    FeatureFlag::SshDragAndDrop,
     FeatureFlag::MultiWorkspace,
     FeatureFlag::ImeMarkedText,
     FeatureFlag::MSYS2Shells,

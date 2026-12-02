@@ -119,8 +119,7 @@ pub struct HeaderGrid {
     /// If true, we should discard the next left prompt data we receive
     /// (whether it comes from a precmd hook or from a marked prompt
     /// printed by the shell). Note that we only ignore it for the prompt grid (we do NOT ignore it for the
-    /// combined grid, which needs to get the updated prompt bytes from the shell, to support in-band generators
-    /// with remote subshells correctly).
+    /// combined grid, which needs to get the updated prompt bytes from the shell, to support in-band generators).
     /// TODO(CORE-2403): Rename this field to should_populate_prompt_preview_grid.
     ignore_next_prompt_preview: bool,
     /// The height of the Warp prompt in lines (non-PS1).
@@ -768,6 +767,11 @@ impl HeaderGrid {
 
     pub fn command_start_time(&self) -> Option<Instant> {
         self.command_start_time
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_command_start_time(&mut self, start_time: Instant) {
+        self.command_start_time = Some(start_time);
     }
 
     pub fn num_secrets_obfuscated(&self) -> usize {

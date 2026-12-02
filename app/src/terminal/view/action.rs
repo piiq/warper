@@ -13,7 +13,6 @@ use warpui::units::Lines;
 use crate::terminal::available_shells::AvailableShell;
 use crate::terminal::metadata::ToggleBlockFilterSource;
 use crate::terminal::model::completions::ShellCompletion;
-use crate::terminal::ssh::error::SshErrorBlockAction;
 
 use crate::terminal::{
     block_list_element::{
@@ -33,39 +32,8 @@ use super::inline_banner::VimModeBannerAction;
 use super::{
     AliasExpansionBannerAction, ContextMenuAction, GridHighlightedLink, InputContextMenuAction,
     NotificationsDiscoveryBannerAction, NotificationsErrorBannerAction, RichContentLink,
-    SSHBannerAction, TerminalEditor,
+    TerminalEditor,
 };
-
-/// This represents whether entering a subshell for a particular command should become automatic in
-/// the future, or to ask again.
-#[derive(Clone, Debug)]
-pub enum RememberForWarpification {
-    /// If yes, need to transmit the command itself so it can be persisted to user-defaults
-    RememberSubshellCommand(String),
-    RememberSSHHost(String),
-    DoNotRememberSubshellCommand,
-    DoNotRememberSSHHost,
-}
-
-impl RememberForWarpification {
-    pub fn as_bool(&self) -> bool {
-        match self {
-            RememberForWarpification::RememberSubshellCommand(_) => true,
-            RememberForWarpification::RememberSSHHost(_) => true,
-            RememberForWarpification::DoNotRememberSubshellCommand => false,
-            RememberForWarpification::DoNotRememberSSHHost => false,
-        }
-    }
-
-    pub fn is_ssh(&self) -> bool {
-        match self {
-            RememberForWarpification::RememberSSHHost(_) => true,
-            RememberForWarpification::DoNotRememberSSHHost => true,
-            RememberForWarpification::RememberSubshellCommand(_) => false,
-            RememberForWarpification::DoNotRememberSubshellCommand => false,
-        }
-    }
-}
 
 #[derive(Clone)]
 pub enum TerminalAction {
@@ -186,7 +154,6 @@ pub enum TerminalAction {
     NotificationsDiscoveryBanner(NotificationsDiscoveryBannerAction),
     BookmarkBlock(BlockIndex),
     NotificationsErrorBanner(NotificationsErrorBannerAction),
-    LegacySSHBanner(SSHBannerAction),
     JumpToBookmark(BlockIndex),
     OpenGridLink(GridHighlightedLink),
     OpenRichContentLink(RichContentLink),
@@ -197,18 +164,6 @@ pub enum TerminalAction {
     CopyGridSecret(WithinModel<SecretHandle>),
 
     ShowInFileExplorer(PathBuf),
-    #[cfg(feature = "local_fs")]
-
-    /// Starts a subshell in the active session.
-    TriggerSubshellBootstrap,
-    /// If the user says "no" to Warpification, possibly requesting not to be asked again
-    DismissWarpifyBanner(RememberForWarpification),
-    /// Triggers the banner asking to turn the running block into a subshell. The String is the
-    /// command that the user entered.
-    ShowSubshellBanner(String),
-    /// Triggers the banner asking to Warpify the active ssh session. The String is the
-    /// command that the user entered.
-    ShowWarpifySshBanner(String, Option<String>),
     InsertMostRecentCommandCorrection,
     AliasExpansionBanner(AliasExpansionBannerAction),
     OpenBlockFilterEditor(BlockIndex),
@@ -218,13 +173,7 @@ pub enum TerminalAction {
     ToggleSnackbarInActivePane,
 
     DragAndDropFiles(Vec<String>),
-    /// Triggers an ssh session to warpify, even if there is no Warpify Block.
-    WarpifySSHSession,
-    NotifySshErrorBlock(SshErrorBlockAction),
-
     HyperlinkClick(HyperlinkUrl),
-    StartFileDropTarget,
-    StopFileDropTarget,
     SetMarkedText {
         marked_text: UserInput<String>,
         selected_range: Range<usize>,
@@ -232,7 +181,6 @@ pub enum TerminalAction {
     ClearMarkedText,
     ShowInitializationBlock,
 
-    ShowWarpifySettings,
     /// Removes a pending attachment (image or file) by index in the unified list.
     DeleteAttachment {
         index: usize,
@@ -360,7 +308,6 @@ impl fmt::Debug for TerminalAction {
                 write!(f, "BookmarkBlock({index:?})")
             }
             NotificationsErrorBanner(action) => write!(f, "NotificationsErrorBanner({action:?})"),
-            LegacySSHBanner(action) => write!(f, "SSHBanner({action:?})"),
             JumpToBookmark(index) => write!(f, "JumpToBookmark({index:?})"),
             InsertCommandCorrection { .. } => {
                 write!(f, "InsertCommandCorrection",)
@@ -375,10 +322,6 @@ impl fmt::Debug for TerminalAction {
 
             OpenBlockListContextMenu => f.write_str("OpenBlockListContextMenu"),
 
-            TriggerSubshellBootstrap => f.write_str("TriggerSubshellBootstrap"),
-            DismissWarpifyBanner(remember) => write!(f, "DismissWarpifyBanner({remember:?})"),
-            ShowSubshellBanner(_) => f.write_str("ShowSubshellBanner"),
-            ShowWarpifySshBanner(_, _) => f.write_str("ShowWarpifySshBanner"),
             InsertMostRecentCommandCorrection => f.write_str("InsertMostRecentCommandCorrection"),
             AliasExpansionBanner(action) => write!(f, "AliasExpansionBanner({action:?}"),
             OpenBlockFilterEditor(block_index) => {
@@ -396,12 +339,8 @@ impl fmt::Debug for TerminalAction {
             MiddleClickOnInput => write!(f, "MiddleClickOnInput"),
 
             DragAndDropFiles(_) => write!(f, "DragAndDropFiles"),
-            WarpifySSHSession => write!(f, "WarpifySSHSession"),
-            NotifySshErrorBlock(action) => write!(f, "NotifySshErrorBlock({action:?})"),
 
             HyperlinkClick(hyperlink_url) => write!(f, "HyperlinkClick({hyperlink_url:?})"),
-            StartFileDropTarget => write!(f, "StartFileDropTarget"),
-            StopFileDropTarget => write!(f, "StopFileDropTarget"),
             RunNativeShellCompletions { buffer_text, .. } => {
                 write!(f, "RunNativeShellCompletions({buffer_text:?})")
             }
@@ -412,7 +351,6 @@ impl fmt::Debug for TerminalAction {
             ClearMarkedText => write!(f, "ClearMarkedText"),
             ShowInitializationBlock => write!(f, "ShowInitializationBlock"),
 
-            ShowWarpifySettings => write!(f, "ShowWarpifySettings"),
             DeleteAttachment { index } => write!(f, "DeleteAttachment({index:?})"),
 
             ToggleSessionRecording => write!(f, "ToggleSessionRecording"),

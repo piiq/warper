@@ -316,8 +316,6 @@ pub enum DisplayChipKind {
         menu: ViewHandle<DisplayChipMenu>,
         directory_fetcher: ModelHandle<DirectoryFetcher>,
     },
-    Ssh,
-    Subshell,
     VirtualEnvironment,
     CondaEnvironment,
     NodeVersion {
@@ -344,8 +342,6 @@ impl DisplayChipKind {
             DisplayChipKind::GithubPullRequest
             | DisplayChipKind::GitDiffStats { .. }
             | DisplayChipKind::Text
-            | DisplayChipKind::Ssh
-            | DisplayChipKind::Subshell
             | DisplayChipKind::VirtualEnvironment
             | DisplayChipKind::CondaEnvironment => false,
         }
@@ -678,8 +674,6 @@ impl DisplayChip {
                     directory_fetcher,
                 }
             }
-            ContextChipKind::Ssh => DisplayChipKind::Ssh,
-            ContextChipKind::Subshell => DisplayChipKind::Subshell,
             ContextChipKind::VirtualEnvironment => DisplayChipKind::VirtualEnvironment,
             ContextChipKind::CondaEnvironment => DisplayChipKind::CondaEnvironment,
             ContextChipKind::NodeVersion => {
@@ -806,8 +800,6 @@ impl DisplayChip {
             }
             DisplayChipKind::GitDiffStats { .. }
             | DisplayChipKind::Text
-            | DisplayChipKind::Ssh
-            | DisplayChipKind::Subshell
             | DisplayChipKind::VirtualEnvironment
             | DisplayChipKind::CondaEnvironment
             | DisplayChipKind::NodeVersion { .. }
@@ -1185,36 +1177,6 @@ impl DisplayChip {
         stack.finish()
     }
 
-    fn ssh_chip(&self, app: &AppContext) -> Box<dyn Element> {
-        let appearance = Appearance::as_ref(app);
-        let color = if self.is_cli_footer {
-            cli_footer_chip_color(appearance)
-        } else {
-            appearance.theme().ansi_fg_blue()
-        };
-
-        let mut config = UdiChipConfig::new_with_icon(Icon::User, color, self.text.clone());
-        if self.is_cli_footer {
-            config = config.for_cli_footer();
-        }
-        render_udi_chip(config, appearance)
-    }
-
-    fn subshell_chip(&self, app: &AppContext) -> Box<dyn Element> {
-        let appearance = Appearance::as_ref(app);
-        let color = if self.is_cli_footer {
-            cli_footer_chip_color(appearance)
-        } else {
-            appearance.theme().ansi_fg_blue()
-        };
-        let mut config = UdiChipConfig::new_with_icon(Icon::Terminal, color, self.text.clone());
-        if self.is_cli_footer {
-            config = config.for_cli_footer();
-        }
-
-        render_udi_chip(config, appearance)
-    }
-
     fn virtual_environment_chip(&self, app: &AppContext) -> Box<dyn Element> {
         let appearance = Appearance::as_ref(app);
         let color = if self.is_cli_footer {
@@ -1309,8 +1271,6 @@ impl DisplayChip {
             DisplayChipKind::WorkingDirectory {
                 menu, menu_open, ..
             } => Some(self.working_directory_chip(menu, *menu_open, app)),
-            DisplayChipKind::Ssh => Some(self.ssh_chip(app)),
-            DisplayChipKind::Subshell => Some(self.subshell_chip(app)),
             DisplayChipKind::VirtualEnvironment => Some(self.virtual_environment_chip(app)),
             DisplayChipKind::NodeVersion { popup, popup_open } => {
                 Some(self.node_version_chip(popup, *popup_open, app))
@@ -1420,9 +1380,7 @@ impl TypedActionView for DisplayChip {
                     });
                     ctx.notify();
                 }
-                DisplayChipKind::Ssh
-                | DisplayChipKind::Subshell
-                | DisplayChipKind::VirtualEnvironment
+                DisplayChipKind::VirtualEnvironment
                 | DisplayChipKind::CondaEnvironment
                 | DisplayChipKind::Text
                 | DisplayChipKind::GithubPullRequest

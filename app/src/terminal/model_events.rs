@@ -3,8 +3,7 @@ use crate::terminal::model::session::Sessions;
 
 use crate::terminal::event::{
     AfterBlockCompletedEvent, BlockCompletedEvent, BlockMetadataReceivedEvent, Event,
-    ExecutedExecutorCommandEvent, InitSshEvent, InitSubshellEvent, SourcedRcFileInSubshellEvent,
-    TerminalMode,
+    ExecutedExecutorCommandEvent, TerminalMode,
 };
 
 use crate::terminal::ClipboardType;
@@ -13,11 +12,9 @@ use std::sync::Arc;
 
 use warpui::{Entity, ModelContext, ModelHandle};
 
-use super::event::SshLoginStatus;
-use super::model::ansi::WarpificationUnavailableReason;
 use super::model::block::BlockId;
 use super::model::completions::ShellCompletion;
-use super::model::terminal_model::{ExitReason, TmuxInstallationState};
+use super::model::terminal_model::ExitReason;
 use super::model::tmux::commands::TmuxCommand;
 use super::{
     event::BootstrappedEvent,
@@ -86,14 +83,10 @@ impl ModelEventDispatcher {
             }
             Event::Handler(HandlerEvent::Bootstrapped(bootstrapped_event)) => {
                 let session_id = bootstrapped_event.session_info.session_id;
-                let is_subshell = bootstrapped_event.session_info.subshell_info.is_some();
 
                 self.complete_bootstrapped_session(bootstrapped_event, ctx);
 
-                ModelEvent::Handler(AnsiHandlerEvent::Bootstrapped {
-                    session_id,
-                    is_subshell,
-                })
+                ModelEvent::Handler(AnsiHandlerEvent::Bootstrapped { session_id })
             }
             Event::Handler(HandlerEvent::PromptStart) => {
                 self.last_start_prompt_marker = Some(PromptKind::Left);
@@ -190,39 +183,17 @@ impl ModelEventDispatcher {
                 ModelEvent::CursorBlinkingChange(is_blinking)
             }
             Event::TerminalClear => ModelEvent::TerminalClear,
-            Event::TmuxControlModeReady { primary_pane } => {
-                ModelEvent::TmuxControlModeReady { primary_pane }
-            }
-            Event::DetectedEndOfSshLogin(check_type) => {
-                ModelEvent::DetectedEndOfSshLogin(check_type)
-            }
-            Event::RemoteWarpificationIsUnavailable(reason) => {
-                ModelEvent::RemoteWarpificationIsUnavailable(reason)
-            }
-            Event::SshTmuxInstaller(tmux_installation) => {
-                ModelEvent::SshTmuxInstaller(tmux_installation)
-            }
-            Event::TmuxInstallFailed { line, command } => {
-                ModelEvent::TmuxInstallFailed { line, command }
-            }
+
             Event::Bell => ModelEvent::Bell,
             Event::Exit { reason } => ModelEvent::Exit { reason },
-            Event::PreInteractiveSSHSession => ModelEvent::PreInteractiveSSHSession,
-            Event::SSH(ssh) => ModelEvent::SSH(ssh),
-            Event::SSHControlMasterError => ModelEvent::SSHControlMasterError,
+
             Event::TerminalModeSwapped(terminal_mode) => {
                 ModelEvent::TerminalModeSwapped(terminal_mode)
             }
             Event::ExecutedInBandCommand(executed_in_band_command_event) => {
                 ModelEvent::ExecutedInBandCommand(executed_in_band_command_event)
             }
-            Event::InitSubshell(init_subshell_event) => {
-                ModelEvent::InitSubshell(init_subshell_event)
-            }
-            Event::SourcedRcFileInSubshell(sourced_rc_file_in_subshell_event) => {
-                ModelEvent::SourcedRcFileInSubshell(sourced_rc_file_in_subshell_event)
-            }
-            Event::InitSsh(init_ssh_event) => ModelEvent::InitSsh(init_ssh_event),
+
             Event::PromptUpdated => ModelEvent::PromptUpdated,
             Event::HonorPS1OutOfSync => ModelEvent::HonorPS1OutOfSync,
             Event::Typeahead => ModelEvent::Typeahead,
@@ -243,7 +214,6 @@ impl ModelEventDispatcher {
             Event::PluggableNotification { title, body } => {
                 ModelEvent::PluggableNotification { title, body }
             }
-            Event::ExitShell { session_id } => ModelEvent::ExitShell { session_id },
             _ => return,
         };
 
@@ -258,7 +228,6 @@ impl ModelEventDispatcher {
     ) {
         let BootstrappedEvent {
             session_info,
-            spawning_command,
             restored_block_commands,
             rcfiles_duration_seconds,
         } = event;
@@ -266,7 +235,6 @@ impl ModelEventDispatcher {
         self.sessions.update(ctx, |sessions, ctx| {
             sessions.initialize_bootstrapped_session(
                 *session_info,
-                spawning_command,
                 restored_block_commands,
                 rcfiles_duration_seconds,
                 ctx,
@@ -314,34 +282,8 @@ pub enum ModelEvent {
     Exit {
         reason: ExitReason,
     },
-    /// An indication that we are about to initiate an interactive SSH session
-    /// (which may or may not use the SSH wrapper).
-    PreInteractiveSSHSession,
-    /// An indication that a successful SSH connection was initiated via the
-    /// SSH wrapper.  The argument is the name of the remote shell.
-    SSH(String),
-    /// Sent when the model detects an SSH ControlMaster error, which means that
-    /// completions reliant on command execution will not work.
-    SSHControlMasterError,
     TerminalModeSwapped(TerminalMode),
     ExecutedInBandCommand(ExecutedExecutorCommandEvent),
-    TmuxControlModeReady {
-        primary_pane: u32,
-    },
-    /// Sent when a line of output from an interactive ssh session indicates login is complete.
-    /// A line such as "Last login: Wed Oct 30" for example indicates login is complete. This is
-    /// useful for detecting when an ssh session becomes ready for warpification.
-    DetectedEndOfSshLogin(SshLoginStatus),
-    RemoteWarpificationIsUnavailable(WarpificationUnavailableReason),
-    SshTmuxInstaller(TmuxInstallationState),
-    TmuxInstallFailed {
-        line: String,
-        command: String,
-    },
-    InitSubshell(InitSubshellEvent),
-    /// Emitted when the user's RC file has been executed in a subshell.
-    SourcedRcFileInSubshell(SourcedRcFileInSubshellEvent),
-    InitSsh(InitSshEvent),
     /// Emitted when the active block's prompt has been updated.
     PromptUpdated,
     /// Emitted when the honor_ps1 state of the shell is out-of-sync with Warp's settings.
@@ -378,10 +320,6 @@ pub enum ModelEvent {
         title: Option<String>,
         body: String,
     },
-    /// Emitted right before the remote shell for a session exits.
-    ExitShell {
-        session_id: SessionId,
-    },
 }
 
 #[derive(Clone, Debug)]
@@ -391,7 +329,6 @@ pub enum AnsiHandlerEvent {
     },
     Bootstrapped {
         session_id: SessionId,
-        is_subshell: bool,
     },
     Precmd,
     Preexec,

@@ -31,16 +31,9 @@ fn new_block_list(event_proxy: ChannelEventListener, mode: TypeaheadMode) -> Blo
         shell_version: Some(shell_version.into()),
         ..Default::default()
     };
-    let session_info = SessionInfo::create_pending(
-        ShellType::from_name(shell).unwrap(),
-        init_shell_value,
-        None,
-        None,
-        None,
-        false,
-        None,
-    )
-    .merge_from_bootstrapped_value(bootstrapped_value.clone(), false);
+    let session_info =
+        SessionInfo::create_pending(ShellType::from_name(shell).unwrap(), init_shell_value, None)
+            .merge_from_bootstrapped_value(bootstrapped_value.clone());
 
     block_list.bootstrapped(bootstrapped_value);
     block_list.early_output_mut().init_session(&session_info);

@@ -215,6 +215,11 @@ run_denylist \
 
 if [[ "$scope" == "all-runtime" ]]; then
     run_denylist \
+        "WARPER-019 removed subshell and remote integration" \
+        '(warpify_footer|ssh_tmux_wrapper|ssh_drag_and_drop|in_band_generators_ssh|WarpifySettings|WarpifyFooter|SSHTmuxWrapper|SshDragAndDrop|InBandGeneratorsForSSH|SubshellCommandArg|SshInstallTmuxBlock|warp_ssh_helper|install_tmux_and_warpify|terminal:warpify_|workspace:show_settings_warpify_page|open_new_tab_insert_subshell_command_and_bootstrap_if_supported|/docker/open_subshell)' \
+        app/src app/assets/bundled app/Cargo.toml crates/warp_features/src/lib.rs
+
+    run_denylist \
         "deleted hosted conversation, bonus, and MCP sharing/legacy symbols" \
         "$removed_hosted_surface_denylist" \
         ${excluded_globs[@]+"${excluded_globs[@]}"} \

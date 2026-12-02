@@ -1,14 +1,6 @@
-use std::sync::Arc;
-
 use crate::{
     context_chips::context_chip::GeneratorContext,
-    terminal::model::{
-        block::BlockMetadata,
-        session::{
-            command_executor::testing::TestCommandExecutor, BootstrapSessionType, Session,
-            SessionInfo,
-        },
-    },
+    terminal::model::{block::BlockMetadata, session::Session},
     terminal::shell::ShellType,
 };
 
@@ -42,65 +34,6 @@ fn test_working_directory() {
         .as_ref()
         .and_then(|v| v.as_text()),
         Some("/etc")
-    );
-}
-
-#[test]
-fn test_remote_sessions() {
-    let local_session = Session::test();
-    let remote_session = Session::new(
-        SessionInfo::new_for_test()
-            .with_session_type(BootstrapSessionType::WarpifiedRemote)
-            .with_hostname("remote-host".to_string())
-            .with_user("remote-user".to_string()),
-        Arc::new(TestCommandExecutor {}),
-    );
-
-    let local_ctx = GeneratorContext {
-        active_block_metadata: &BlockMetadata::new(Some(local_session.id()), None),
-        active_session: Some(&local_session),
-        current_environment: &Default::default(),
-    };
-
-    let remote_ctx = GeneratorContext {
-        active_block_metadata: &BlockMetadata::new(Some(remote_session.id()), None),
-        active_session: Some(&remote_session),
-        current_environment: &Default::default(),
-    };
-
-    // The Username and Hostname chips are always present.
-    assert_eq!(
-        super::username(&local_ctx)
-            .as_ref()
-            .and_then(|v| v.as_text()),
-        Some("local:user")
-    );
-    assert_eq!(
-        super::username(&remote_ctx)
-            .as_ref()
-            .and_then(|v| v.as_text()),
-        Some("remote-user")
-    );
-    assert_eq!(
-        super::hostname(&local_ctx)
-            .as_ref()
-            .and_then(|v| v.as_text()),
-        Some("local:host")
-    );
-    assert_eq!(
-        super::hostname(&remote_ctx)
-            .as_ref()
-            .and_then(|v| v.as_text()),
-        Some("remote-host")
-    );
-
-    // The SSH chip is only shown for remote sessions.
-    assert_eq!(super::ssh_session(&local_ctx), None);
-    assert_eq!(
-        super::ssh_session(&remote_ctx)
-            .as_ref()
-            .and_then(|v| v.as_text()),
-        Some("remote-user@remote-host")
     );
 }
 

@@ -1,0 +1,1 @@
+-- Removed shell-integration chip entries are intentionally not restored.

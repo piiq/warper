@@ -2,6 +2,19 @@ use super::*;
 use crate::ChannelState;
 
 #[test]
+fn removed_shell_integration_uris_are_unknown() {
+    let docker =
+        Url::parse("warplocal://action/docker/open_subshell?container_id=abc&shell=zsh").unwrap();
+    assert!(Action::parse(&docker).is_err());
+    assert!("Warpify".parse::<SettingsSection>().is_err());
+
+    for path in ["new_tab", "new_window"] {
+        let url = Url::parse(&format!("warplocal://action/{path}?path=/tmp")).unwrap();
+        assert!(Action::parse(&url).is_ok());
+    }
+}
+
+#[test]
 fn validate_custom_uri_allows_retained_local_settings_pages() {
     let url = Url::parse(&format!(
         "{}://settings/appearance",

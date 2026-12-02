@@ -7,11 +7,7 @@ use crate::terminal::shell::Shell;
 
 use super::{CommandExecutor, CommandOutput, ExecuteCommandOptions};
 
-///  A "no-op" implementation of `CommandExecutor` to be used as a placeholder `CommandExecutor`
-///  implementation for remote non-SSH subshell `Session`s when the user has disabled in-band
-///  generators. Users may disable in-band generators by setting a 'hidden' user default (not
-///  surfaced in Settings), purely as a "killswitch" if there is a particularly bad in-band
-///  generators bug.
+/// A completion executor used when in-band generators are disabled or local TTY support is absent.
 #[derive(Debug, Default)]
 pub struct NoOpCommandExecutor {}
 

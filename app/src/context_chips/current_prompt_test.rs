@@ -281,7 +281,6 @@ fn test_shell_chip_is_disabled_when_required_executable_is_missing() {
             let mut sessions = Sessions::new_for_test().with_command_executor(executor.clone());
             sessions.initialize_bootstrapped_session(
                 SessionInfo::new_for_test().with_id(session_id),
-                "test command".to_string(),
                 vec![],
                 None,
                 ctx,
@@ -452,7 +451,6 @@ fn test_github_pr_chip_is_disabled_when_github_cli_is_missing() {
             let mut sessions = Sessions::new_for_test().with_command_executor(executor.clone());
             sessions.initialize_bootstrapped_session(
                 SessionInfo::new_for_test().with_id(session_id),
-                "test command".to_string(),
                 vec![],
                 None,
                 ctx,
@@ -538,7 +536,6 @@ fn test_github_pr_chip_empty_success_does_not_set_failure_suppression() {
             let mut sessions = Sessions::new_for_test().with_command_executor(executor.clone());
             sessions.initialize_bootstrapped_session(
                 SessionInfo::new_for_test().with_id(session_id),
-                "test command".to_string(),
                 vec![],
                 None,
                 ctx,
@@ -631,7 +628,6 @@ fn test_github_pr_chip_revisiting_empty_result_directory_reruns_and_clears_previ
             let mut sessions = Sessions::new_for_test().with_command_executor(executor.clone());
             sessions.initialize_bootstrapped_session(
                 SessionInfo::new_for_test().with_id(session_id),
-                "test command".to_string(),
                 vec![],
                 None,
                 ctx,
@@ -768,7 +764,6 @@ fn test_github_pr_chip_revisiting_failed_directory_uses_failure_suppression() {
             let mut sessions = Sessions::new_for_test().with_command_executor(executor.clone());
             sessions.initialize_bootstrapped_session(
                 SessionInfo::new_for_test().with_id(session_id),
-                "test command".to_string(),
                 vec![],
                 None,
                 ctx,
@@ -911,7 +906,6 @@ fn test_github_pr_chip_transient_failure_retries_with_same_fingerprint() {
             let mut sessions = Sessions::new_for_test().with_command_executor(executor.clone());
             sessions.initialize_bootstrapped_session(
                 SessionInfo::new_for_test().with_id(session_id),
-                "test command".to_string(),
                 vec![],
                 None,
                 ctx,
@@ -1067,7 +1061,6 @@ fn test_disabling_chips() {
             let mut sessions = Sessions::new_for_test().with_command_executor(executor.clone());
             sessions.initialize_bootstrapped_session(
                 SessionInfo::new_for_test().with_id(session_id),
-                "test command".to_string(),
                 vec![],
                 None,
                 ctx,

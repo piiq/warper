@@ -21,6 +21,7 @@ use parking_lot::FairMutex;
 use vec1::Vec1;
 use warp_core::semantic_selection::SemanticSelection;
 use warp_core::ui::builder::UiBuilder;
+use warp_core::ui::theme::Fill;
 use warp_util::user_input::UserInput;
 use warpui::platform::Cursor;
 use warpui::text::SelectionType;
@@ -61,19 +62,13 @@ use super::model::blocks::{RichContentItem, SelectionRange};
 use super::model::grid::grid_handler::{Link, TermMode};
 use super::model::image_map::StoredImageMetadata;
 use super::model::mouse::{MouseAction, MouseButton, MouseState};
-use super::model::session::SessionId;
 use super::model::terminal_model::{SelectedBlocks, WithinBlock, WithinModel};
 use super::model::SecretHandle;
-use super::view::{
-    InlineBannerId, RichContentMetadata, SeparatorId, TerminalEditor, TerminalViewRenderContext,
-    BLOCK_BANNER_HEIGHT,
-};
-use super::warpify::render::{draw_flag_pole, render_subshell_flag};
+use super::view::{InlineBannerId, TerminalEditor, TerminalViewRenderContext};
 use super::TerminalModel;
 use super::{heights_approx_eq, HEIGHT_FUDGE_FACTOR_LINES};
 use crate::terminal::blockgrid_renderer::BlockGridParams;
 use crate::terminal::model::terminal_model::BlockIndex;
-use crate::terminal::warpify::SubshellSource;
 
 use crate::terminal::model::escape_sequences::{
     maybe_kitty_keyboard_escape_sequence, KeystrokeWithDetails, ToEscapeSequence,
@@ -571,9 +566,6 @@ pub struct BlockListElement {
     scroll_position: ScrollPosition,
     is_terminal_focused: bool,
     is_terminal_selecting: bool,
-    /// This map contains the IDs of sessions that were subshells as keys. Their corresponding
-    /// values are the command that spawned the subshell, which is needed to paint the "flag"
-    subshell_sessions: HashMap<SessionId, SubshellSource>,
     size: Option<Vector2F>,
     /// These are the bounds the UI framework paints in, which are NOT necessarily the same as the visible bounds of the blocklist element.
     /// If we have a horizontal scroll bar (see horizontal_clipped_scroll_state), the UI bounds can go beyond the actually visible bounds.
@@ -605,12 +597,6 @@ pub struct BlockListElement {
     snackbar_toggle_button: Option<Box<dyn Element>>,
     restored_session_separator: Option<Box<dyn Element>>,
     inline_banners: HashMap<InlineBannerId, Box<dyn Element>>,
-    /// Subshell separators are similar to banners, except they are smaller and only meant to show
-    /// in compact mode. Setting Self::subshell_separator_height to 0 will effectively hide the
-    /// flags.
-    subshell_separators: HashMap<SeparatorId, Box<dyn Element>>,
-    subshell_separator_height: f32,
-
     selected_blocks: SelectedBlocks,
 
     label_elements_builder: Box<LabelBuilderFn>,
@@ -632,10 +618,6 @@ pub struct BlockListElement {
 
     /// All the items within the block list that are currently visible.
     visible_items: Option<Rc<Vec<VisibleItem>>>,
-
-    /// This map stores the subshell flag Element for each Block that needs one. This is the flag
-    /// that renders inside the block padding when spacing is not in compact mode.
-    subshell_flags: HashMap<BlockIndex, Box<dyn Element>>,
 
     /// The snackbar header for the block list - this is the fixed "header block"
     /// that shows up when we are partially scrolled through a block.
@@ -668,10 +650,6 @@ pub struct BlockListElement {
     child_max_z_index: Option<ZIndex>,
     selection_ranges: Option<Vec1<SelectionRange>>,
 
-    /// This banner is nested inside one of the blocks. Currently we only support 1 block banner in
-    /// the BlockList, and it has to be in the active Block.
-    block_banner: Option<Box<dyn Element>>,
-
     use_ligature_rendering: bool,
 
     /// When true, suppresses cursor rendering for CLI agents when rich input is open. For agents that draw their own cursor (SHOW_CURSOR off),
@@ -682,7 +660,6 @@ pub struct BlockListElement {
 
     /// Child Elements to use for rich content inserted into the block list
     rich_content_elements: HashMap<EntityId, Box<dyn Element>>,
-    rich_content_metadata: HashMap<EntityId, RichContentMetadata>,
 
     horizontal_clipped_scroll_state: ClippedScrollStateHandle,
 
@@ -704,7 +681,6 @@ pub enum VisibleItem {
         block_index: BlockIndex,
         // The index of the item within the block list sum tree.
         index: TotalIndex,
-        subshell_session_id: Option<SessionId>,
     },
     RestoredBlockSeparator {
         index: TotalIndex,
@@ -719,11 +695,7 @@ pub enum VisibleItem {
         index: TotalIndex,
         banner_id: InlineBannerId,
     },
-    SubshellSeparator {
-        height_px: f32,
-        index: TotalIndex,
-        separator_id: SeparatorId,
-    },
+
     RichContent {
         view_id: EntityId,
         height_px: f32,
@@ -738,7 +710,6 @@ impl VisibleItem {
             VisibleItem::Gap { index, .. } => *index,
             VisibleItem::RestoredBlockSeparator { index, .. } => *index,
             VisibleItem::Banner { index, .. } => *index,
-            VisibleItem::SubshellSeparator { index, .. } => *index,
             VisibleItem::RichContent { index, .. } => *index,
         }
     }
@@ -831,9 +802,7 @@ impl BlockListElement {
         bookmark_element_builder: Box<BookmarkBuilderFn>,
         filter_elements_builder: Box<FilterBuilderFn>,
         inline_banners: HashMap<InlineBannerId, Box<dyn Element>>,
-        subshell_separators: HashMap<SeparatorId, Box<dyn Element>>,
         selection_ranges: Option<Vec1<SelectionRange>>,
-        block_banner: Option<Box<dyn Element>>,
         input_size_at_last_frame: Vector2F,
         cursor_hint_text_element: Option<Box<dyn Element>>,
     ) -> Self {
@@ -856,8 +825,6 @@ impl BlockListElement {
             scroll_position: terminal_view_render_context.scroll_position,
             is_terminal_focused: terminal_view_render_context.is_terminal_focused,
             is_terminal_selecting: terminal_view_render_context.is_terminal_selecting,
-            subshell_sessions: terminal_view_render_context.spawning_command_for_subshell_sessions,
-            subshell_flags: HashMap::new(),
             size: None,
             bounds: None,
             origin: None,
@@ -871,13 +838,11 @@ impl BlockListElement {
             ui_builder: appearance.ui_builder().clone(),
             block_borders_enabled: terminal_spacing.block_borders_enabled,
             overflow_offset: terminal_spacing.overflow_offset,
-            subshell_separator_height: terminal_spacing.subshell_separator_height,
             hovered_block_index: None,
             overflow_menu_button: None,
             snackbar_toggle_button: None,
             restored_session_separator: None,
             inline_banners,
-            subshell_separators,
             selected_blocks: terminal_view_render_context.selected_blocks,
             label_elements: HashMap::new(),
             label_elements_builder,
@@ -898,14 +863,12 @@ impl BlockListElement {
             enforce_minimum_contrast,
             child_max_z_index: None,
             selection_ranges,
-            block_banner,
             hovered_secret: terminal_view_render_context.hovered_secret,
             use_ligature_rendering: false,
             hide_cursor_cell: false,
             active_filter_editor_block_index: None,
             filtered_blocks: None,
             rich_content_elements: HashMap::new(),
-            rich_content_metadata: HashMap::new(),
             horizontal_clipped_scroll_state: terminal_view_render_context
                 .horizontal_clipped_scroll_state,
             input_size_at_last_frame,
@@ -926,13 +889,10 @@ impl BlockListElement {
 
     pub fn with_rich_content<I>(mut self, content: I) -> Self
     where
-        I: IntoIterator<Item = (EntityId, Box<dyn Element>, Option<RichContentMetadata>)>,
+        I: IntoIterator<Item = (EntityId, Box<dyn Element>)>,
     {
-        for (id, element, metadata) in content.into_iter() {
+        for (id, element) in content.into_iter() {
             self.rich_content_elements.insert(id, element);
-            if let Some(metadata) = metadata {
-                self.rich_content_metadata.insert(id, metadata);
-            }
         }
         self
     }
@@ -1871,7 +1831,7 @@ impl BlockListElement {
                 .with_background(warp_theme.failed_block_color().with_opacity(10));
 
             if !is_selected_by_anyone {
-                draw_flag_pole(
+                draw_block_status_stripe(
                     grid_origin,
                     block_height,
                     warp_theme.failed_block_color(),
@@ -1958,13 +1918,9 @@ impl BlockListElement {
         );
 
         let cell_size_height = block_grid_params.grid_render_params.cell_size.y();
-        let block_banner_height = block.block_banner_height().as_f64() as f32 * cell_size_height;
 
         if draw_border_between_blocks && block_borders_enabled {
-            // The border belongs *above* the block banner, if there is one. The grid_origin has
-            // already been updated to point to below that banner, so we do the subtraction to go
-            // up and draw the border above it.
-            let border_origin = *grid_origin - vec2f(0., block_banner_height);
+            let border_origin = *grid_origin;
             Self::draw_border_between_blocks(border_origin, block_grid_params, ctx);
         }
 
@@ -1975,7 +1931,7 @@ impl BlockListElement {
         let prompt_origin = snackbar_header
             .and_then(|header| header.header_rect())
             .map_or(*grid_origin, |r| {
-                let y = r.origin().y() + prompt_height_offset + block_banner_height;
+                let y = r.origin().y() + prompt_height_offset;
                 vec2f(grid_origin.x(), y)
             });
 
@@ -2609,20 +2565,6 @@ impl Element for BlockListElement {
         // viewport iterator for layout.
         let viewport = create_viewport!(model.block_list());
 
-        // Collect all the necessary subshell flags here. Usually there will only be one in the
-        // viewport, but it's possible the user might start a subshell, exit, and start another
-        // one within the same viewport. They might also start a nested subshell.
-        let mut subshell_flags = HashMap::new();
-
-        // Keep track of whether the previous block in this loop was part of a subshell, and if so
-        // what was the session_id. We need this to determine if the current block needs to have a
-        // subshell flag on it.
-        let mut prev_block_subshell_session_id: Option<SessionId> = None;
-
-        if let Some(banner) = &mut self.block_banner {
-            banner.layout(constraint, ctx, app);
-        }
-
         // Do a first pass to calculate the updated heights of all RichContent blocks by laying
         // them out and then measuring their size.
         //
@@ -2693,56 +2635,16 @@ impl Element for BlockListElement {
                 BlockHeightItem::Block(height) => {
                     if height.as_f64() > 0. {
                         let block_index = viewport_item.block_index.expect("block index defined");
-                        let mut subshell_session_id = None;
 
                         if let Some(block) = model.block_list().block_at(block_index) {
                             if !(block.honor_ps1() || block.is_background() || block.is_static()) {
                                 block_indices_with_label_elements.push(block_index);
-                            }
-
-                            // Check if the current block belongs to a subshell session. We'll add
-                            // a stripe during paint if it does.
-                            if let Some(session_id) = block.session_id() {
-                                if let Some(command) = self.subshell_sessions.get(&session_id) {
-                                    subshell_session_id = Some(session_id);
-
-                                    // Check if this block is the first in this viewport to belong
-                                    // to this subshell, and lay out a flag Element for it. Don't
-                                    // do this in compact mode though (in which case
-                                    // subshell_separator_height will be > 0), or
-                                    // if this is a background block.
-                                    if (prev_block_subshell_session_id.is_none()
-                                        || prev_block_subshell_session_id != Some(session_id))
-                                        && self.subshell_separator_height == 0.
-                                        && !block.is_background()
-                                    {
-                                        let SubshellSource::Command(cmd) = command;
-                                        let command = cmd
-                                            .split_whitespace()
-                                            .next()
-                                            .map(|exec| SubshellSource::Command(exec.to_owned()))
-                                            .unwrap_or_else(|| command.clone());
-
-                                        let mut flag_element = render_subshell_flag(
-                                            command,
-                                            self.font_family,
-                                            self.font_size,
-                                            &self.warp_theme,
-                                        );
-                                        flag_element.layout(constraint, ctx, app);
-                                        subshell_flags.insert(block_index, flag_element);
-                                    }
-                                    prev_block_subshell_session_id = Some(session_id);
-                                } else {
-                                    prev_block_subshell_session_id = None;
-                                }
                             }
                         }
 
                         visible_items.push(VisibleItem::Block {
                             block_index,
                             index: viewport_item.entry_index,
-                            subshell_session_id,
                         });
                         visible_block_indices.push(block_index);
                         visible_height_px += height.as_f64() * cell_size.y() as f64;
@@ -2812,26 +2714,6 @@ impl Element for BlockListElement {
                         log::warn!("Missing banner element for ID: {banner_id}");
                     }
                 }
-                BlockHeightItem::SubshellSeparator { separator_id, .. } => {
-                    let Some(separator) = self.subshell_separators.get_mut(&separator_id) else {
-                        log::warn!("Missing separator element for ID: {separator_id}");
-                        continue;
-                    };
-                    // Use the item height for layout.
-                    let item_height = viewport_item.block_height_item.height();
-                    let height_px = item_height.as_f64() * cell_size.y() as f64;
-                    separator.layout(
-                        SizeConstraint::strict(vec2f(constraint.max.x(), height_px as f32)),
-                        ctx,
-                        app,
-                    );
-                    visible_height_px += height_px;
-                    visible_items.push(VisibleItem::SubshellSeparator {
-                        index: viewport_item.entry_index,
-                        height_px: height_px as f32,
-                        separator_id,
-                    });
-                }
                 BlockHeightItem::RichContent(RichContentItem {
                     view_id,
                     last_laid_out_height: height,
@@ -2877,7 +2759,6 @@ impl Element for BlockListElement {
 
         self.visible_blocks = Some(viewport_iter.visible_block_range());
         self.visible_items = Some(Rc::new(visible_items));
-        self.subshell_flags = subshell_flags;
         self.label_elements.clear();
         let elements = (self.label_elements_builder)(
             block_indices_with_label_elements.clone(),
@@ -3117,8 +2998,7 @@ impl Element for BlockListElement {
             .visible_items
             .as_ref()
             .expect("visible items should not be None");
-        let mut items_iter = items.iter().enumerate().peekable();
-        while let Some((visible_idx, block_entry)) = items_iter.next() {
+        for (visible_idx, block_entry) in items.iter().enumerate() {
             let mut snackbar_header = None;
             if visible_idx == 0 {
                 if let VisibleItem::Block { block_index, .. } = block_entry {
@@ -3139,11 +3019,7 @@ impl Element for BlockListElement {
                 }
             }
             match block_entry {
-                VisibleItem::Block {
-                    block_index,
-                    subshell_session_id,
-                    ..
-                } => {
+                VisibleItem::Block { block_index, .. } => {
                     let Some(block) = model.block_list().block_at(*block_index) else {
                         continue;
                     };
@@ -3152,16 +3028,7 @@ impl Element for BlockListElement {
                         .and_then(|header| header.header_rect())
                         .map_or(grid_origin, |r| r.origin());
 
-                    let mut header_grid_origin = header_origin;
-
-                    if let (Some(_), Some(banner)) = (block.block_banner(), &mut self.block_banner)
-                    {
-                        banner.paint(header_origin, ctx, app);
-                        header_grid_origin += vec2f(
-                            0.,
-                            banner.size().map_or(BLOCK_BANNER_HEIGHT, |size| size.y()),
-                        );
-                    }
+                    let header_grid_origin = header_origin;
 
                     // TODO(vorporeal): should probably use `Pixels` here
                     let block_pixel_height = block.height().as_f64() as f32 * cell_size.y();
@@ -3216,55 +3083,6 @@ impl Element for BlockListElement {
                     }
 
                     let is_current_block_selected_by_anyone = is_current_block_selected;
-
-                    // Check if this block is in a subshell. If it is, draw a gray stripe on the
-                    // left-hand side.
-                    if subshell_session_id.is_some() {
-                        draw_flag_pole(
-                            header_origin.min(grid_origin),
-                            block_pixel_height,
-                            self.warp_theme.subshell_background(),
-                            ctx,
-                        );
-                    }
-
-                    // This section draws the subshell flag at the start of the subshell
-                    if let Some(flag_element) = self.subshell_flags.get_mut(block_index) {
-                        // Drawing the flag at the header_origin will draw it at the top of the
-                        // block. However, we want the flag to be sticky once the top of the block
-                        // scrolls out of the viewport, hence we do `.max(origin)` to stick it.
-                        let mut flag_origin = header_origin.max(origin);
-
-                        // Once the flag scrolls to the final consecutive block in this subshell,
-                        // we want to stick the flag to the bottom of that block instead of
-                        // overlapping into the next block/banner/visible_item. This peeks the next
-                        // item to see if it is in the subshell too.
-                        if let Some((_, next_item)) = items_iter.peek() {
-                            match next_item {
-                                VisibleItem::Block {
-                                    subshell_session_id: next_id,
-                                    ..
-                                } if subshell_session_id == next_id => {}
-                                _ => {
-                                    // Adjust the flag origin to align with the bottom of this block
-                                    let max_y = grid_origin.y() + block_pixel_height
-                                        - flag_element
-                                            .size()
-                                            .expect("block must be laid out before paint")
-                                            .y();
-                                    if flag_origin.y() > max_y {
-                                        flag_origin.set_y(max_y);
-                                    }
-                                }
-                            }
-                        }
-
-                        flag_element.paint(flag_origin, ctx, app)
-                    }
-
-                    if let Some(banner) = block.block_banner() {
-                        grid_origin += vec2f(0., banner.banner_height());
-                    }
 
                     Self::draw_block(
                         block,
@@ -3490,18 +3308,6 @@ impl Element for BlockListElement {
 
                     grid_origin += vec2f(0., *height);
                 }
-                VisibleItem::SubshellSeparator {
-                    height_px: height,
-                    separator_id,
-                    ..
-                } => {
-                    if let Some(separator) = self.subshell_separators.get_mut(separator_id) {
-                        separator.paint(grid_origin, ctx, app);
-                    };
-                    draw_border_above_block = true;
-
-                    grid_origin += vec2f(0., *height);
-                }
                 VisibleItem::RichContent {
                     view_id, height_px, ..
                 } => {
@@ -3609,10 +3415,6 @@ impl Element for BlockListElement {
             // event to all of them.
             for label_element in self.label_elements.values_mut() {
                 handled |= label_element.dispatch_event(event, ctx, app);
-            }
-
-            if let Some(banner) = &mut self.block_banner {
-                handled |= banner.dispatch_event(event, ctx, app);
             }
 
             for banner in self.inline_banners.values_mut() {
@@ -3939,4 +3741,15 @@ where
     }
 
     button.finish()
+}
+
+fn draw_block_status_stripe(
+    origin: Vector2F,
+    height: f32,
+    fill: impl Into<Fill>,
+    ctx: &mut PaintContext,
+) {
+    ctx.scene
+        .draw_rect_with_hit_recording(RectF::new(origin, Vector2F::new(5., height)))
+        .with_background(fill.into());
 }

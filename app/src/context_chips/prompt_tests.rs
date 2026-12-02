@@ -85,7 +85,7 @@ fn test_prompt_settings() {
         });
 
         // Now, set a new prompt.
-        let new_chips = [ContextChipKind::Ssh, ContextChipKind::WorkingDirectory];
+        let new_chips = [ContextChipKind::Hostname, ContextChipKind::WorkingDirectory];
         prompt.update(&mut app, |prompt, ctx| {
             prompt
                 .update(new_chips.clone(), false, WarpPromptSeparator::None, ctx)
@@ -96,7 +96,7 @@ fn test_prompt_settings() {
         let new_prompt_chips = prompt.read(&app, |prompt, _| prompt.chip_kinds());
         assert_eq!(
             new_prompt_chips,
-            vec![ContextChipKind::Ssh, ContextChipKind::WorkingDirectory]
+            vec![ContextChipKind::Hostname, ContextChipKind::WorkingDirectory]
         );
         session_settings.read(&app, |settings, _| {
             assert_eq!(

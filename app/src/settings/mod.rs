@@ -25,7 +25,6 @@ mod privacy;
 mod same_line_prompt_block;
 mod scroll;
 mod select;
-mod ssh;
 mod theme;
 mod vim_banner;
 
@@ -54,7 +53,6 @@ pub use privacy::*;
 pub use same_line_prompt_block::*;
 pub use scroll::*;
 pub use select::*;
-pub use ssh::*;
 pub use theme::*;
 pub use vim_banner::*;
 use warp_core::user_preferences::GetUserPreferences as _;
@@ -525,7 +523,6 @@ pub struct TerminalSpacing {
     pub editor_bottom_padding: f32,
     pub block_borders_enabled: bool,
     pub overflow_offset: f32,
-    pub subshell_separator_height: f32,
 }
 
 impl TerminalSpacing {
@@ -543,9 +540,6 @@ impl TerminalSpacing {
             block_borders_enabled: *BlockListSettings::as_ref(ctx).show_block_dividers.value()
                 || !FeatureFlag::MinimalistUI.is_enabled(),
             overflow_offset: 12.,
-            // Subshell separators are actually hidden in normal spacing b/c they are meant to be
-            // shown inside the block padding instead.
-            subshell_separator_height: 0.,
         }
     }
 
@@ -562,7 +556,6 @@ impl TerminalSpacing {
             block_borders_enabled: *BlockListSettings::as_ref(ctx).show_block_dividers.value()
                 || !FeatureFlag::MinimalistUI.is_enabled(),
             overflow_offset: 6.,
-            subshell_separator_height: 1.1,
         }
     }
 }

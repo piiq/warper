@@ -15,6 +15,7 @@ Warper is maintained for `piiq`'s everyday terminal use. Current product directi
 - [WARPER-016](WARPER-016/PRODUCT.md): remove built-in diff review while retaining passive terminal diff statistics.
 - [WARPER-017](WARPER-017/PRODUCT.md): remove editor, explorer, notebooks, file search, workflows, environment collections, and launch configs; retain tab configs and external file opening.
 - [WARPER-018](WARPER-018/PRODUCT.md): move an existing tab and its live panes into a new window through the context menu.
+- [WARPER-019](WARPER-019/PRODUCT.md): remove subshell, SSH, and container shell integration while retaining regular terminal startup integration.
 
 Specifications are numbered in chronological order. Later specifications take precedence where requirements conflict. Keep earlier specifications unchanged when adding new requirements. Historical specifications do not authorize restoring removed features.
 

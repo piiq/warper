@@ -35,6 +35,8 @@ Warper keeps Warp's terminal and third-party CLI-agent integration. Built-in AI 
 
 Native Rust app with blocks, panes, tabs, session restoration, command history, shell integration, command palette, themes, keybindings, tab configs, Git worktree helpers, external file opening, and a background image picker.
 
+Shell integration applies to the shell started for each terminal. Nested shells, SSH sessions, and container shells use ordinary terminal input, with no Warpify prompts, injected integration scripts, or remote installation flows.
+
 Right-click a tab and choose “Move Tab to New Window” to move it with all its panes and running sessions. The source window must contain at least two tabs.
 
 ### Third-party CLI agents
@@ -51,6 +53,7 @@ If a feature needs an account, a server, a billing entitlement, a team object, a
 - Built-in diff review, its viewer/editor, review comments, and toolbar indicator. Passive Git statistics remain in terminal input.
 - Built-in file editor, file explorer, notebooks, Markdown file previews, repository file search, and language-server management
 - Saved-command workflows, workflow aliases, named environment-variable collections, and multiwindow launch configs. Terminal tab configs remain supported.
+- Subshell and remote Warpify integration, its settings and prompts, remote tmux installation, and built-in SSH uploads. Command-line SSH, containers, tmux, and file-transfer tools remain usable.
 - Accounts, sign-up, sign-in, SSO, anonymous cloud users, subscriptions
 - Billing, plans, credits, usage limits, upgrade prompts
 - Warp Drive, team drives, shared-with-me, cloud trash

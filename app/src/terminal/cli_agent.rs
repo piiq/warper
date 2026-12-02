@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::Path;
 
 use enum_iterator::Sequence;
 use pathfinder_color::ColorU;
@@ -238,6 +239,7 @@ impl CLIAgent {
     /// in the alias map. If found, the alias value replaces the first word to
     /// produce the resolved command used for detection.
     ///
+    /// Matches the executable name after resolving aliases and paths.
     /// Returns `Some(CLIAgent)` if the command matches a known CLI agent, `None` otherwise.
     pub fn detect(
         command: &str,
@@ -263,10 +265,16 @@ impl CLIAgent {
 
         let resolved_first_word = Self::extract_first_command(&resolved_command, escape_char)?;
 
+        let executable = Path::new(&resolved_first_word);
+        #[cfg(not(windows))]
+        let executable_name = executable.file_name()?.to_str()?;
+        #[cfg(windows)]
+        let executable_name = executable.file_stem()?.to_str()?;
+
         // Check if resolved command matches any known CLI agent.
         enum_iterator::all::<CLIAgent>()
             .filter(|agent| !matches!(agent, CLIAgent::Unknown))
-            .find(|agent| resolved_first_word == agent.command_prefix())
+            .find(|agent| executable_name == agent.command_prefix())
     }
 }
 

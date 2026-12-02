@@ -1,14 +1,12 @@
 use crate::ui_components::blended_colors;
 use core::fmt::{self, Display};
 use itertools::Itertools as _;
-use pathfinder_color::ColorU;
 use std::borrow::Cow;
 
 use super::{
     about_page::AboutPageView, appearance_page::AppearanceSettingsPageView,
     cli_agents_page::CLIAgentSettingsPageView, features_page::FeaturesPageView,
-    keybindings::KeybindingsView, privacy_page::PrivacyPageView, warpify_page::WarpifyPageView,
-    SettingsSection,
+    keybindings::KeybindingsView, privacy_page::PrivacyPageView, SettingsSection,
 };
 use crate::{
     appearance::Appearance,
@@ -87,7 +85,6 @@ pub enum SettingsPageViewHandle {
     Keybindings(ViewHandle<KeybindingsView>),
     About(ViewHandle<AboutPageView>),
     Privacy(ViewHandle<PrivacyPageView>),
-    Warpify(ViewHandle<WarpifyPageView>),
     CLIAgents(ViewHandle<CLIAgentSettingsPageView>),
 }
 
@@ -100,7 +97,6 @@ impl SettingsPageViewHandle {
             Keybindings(view_handle) => ChildView::new(view_handle).finish(),
             About(view_handle) => ChildView::new(view_handle).finish(),
             Privacy(view_handle) => ChildView::new(view_handle).finish(),
-            Warpify(view_handle) => ChildView::new(view_handle).finish(),
             CLIAgents(view_handle) => ChildView::new(view_handle).finish(),
         }
     }
@@ -190,28 +186,6 @@ pub fn build_sub_header(
     .with_margin_bottom(SUBHEADER_MARGIN_BOTTOM)
 }
 
-pub fn render_sub_header_with_description(
-    appearance: &Appearance,
-    text_name: impl Into<Cow<'static, str>>,
-    description: impl Into<Cow<'static, str>>,
-) -> Box<dyn Element> {
-    Container::new(
-        Flex::column()
-            .with_child(build_sub_header(appearance, text_name, None).finish())
-            .with_child(
-                Align::new(
-                    Text::new(description, appearance.ui_font_family(), CONTENT_FONT_SIZE)
-                        .with_color(appearance.theme().nonactive_ui_text_color().into())
-                        .finish(),
-                )
-                .left()
-                .finish(),
-            )
-            .finish(),
-    )
-    .with_padding_bottom(HEADER_PADDING)
-    .finish()
-}
 pub fn render_sub_sub_header(
     appearance: &Appearance,
     text_name: impl Into<Cow<'static, str>>,
@@ -613,41 +587,6 @@ pub fn render_input_list<SettingsPageAction: Action + Clone>(
     column.finish()
 }
 
-pub fn render_alternating_color_list<
-    ListItem: Display,
-    SettingsPageAction: Action + Clone,
-    F: Fn(usize) -> SettingsPageAction,
->(
-    body: &mut Flex,
-    patterns: &[ListItem],
-    mouse_states: &[MouseStateHandle],
-    create_action: F,
-    appearance: &Appearance,
-) {
-    debug_assert!(
-        mouse_states.len() >= patterns.len(),
-        "mouse_states length ({}) is less than patterns length ({})",
-        mouse_states.len(),
-        patterns.len()
-    );
-    for (i, pattern) in patterns.iter().enumerate() {
-        let background = if i % 2 == 0 {
-            internal_colors::fg_overlay_1(appearance.theme())
-        } else {
-            Fill::Solid(ColorU::transparent_black())
-        };
-
-        body.add_child(render_alternating_color_list_item::<SettingsPageAction>(
-            background,
-            pattern.to_string(),
-            mouse_states[i].clone(),
-            create_action(i),
-            false,
-            appearance,
-        ));
-    }
-}
-
 fn render_alternating_color_list_item<SettingsPageAction: Action + Clone>(
     background: impl Into<Fill>,
     item_label: String,
@@ -1045,7 +984,6 @@ impl<V: warpui::View> PageType<V> {
                         let category = &categories[i];
                         FilteredCategory {
                             title: category.title,
-                            subtitle: category.subtitle,
                             widgets: indices
                                 .iter()
                                 .map(|i| category.widgets[*i].as_ref())
@@ -1156,15 +1094,7 @@ impl<V: warpui::View> PageType<V> {
                 let num_categories = categories.len();
                 for (i, category) in categories.into_iter().enumerate() {
                     if !category.title.is_empty() {
-                        if let Some(subtitle) = category.subtitle {
-                            page.add_child(render_sub_header_with_description(
-                                appearance,
-                                category.title,
-                                subtitle,
-                            ));
-                        } else {
-                            page.add_child(render_sub_header(appearance, category.title));
-                        }
+                        page.add_child(render_sub_header(appearance, category.title));
                     }
                     for widget in &category.widgets {
                         let highlighted =
@@ -1304,7 +1234,6 @@ pub(super) enum FilteredPageType<'a, V: warpui::View> {
 /// A grouping of related [`SettingsWidget`]s that fall under the same sub-header.
 pub(super) struct Category<V: warpui::View> {
     title: &'static str,
-    subtitle: Option<&'static str>,
     widgets: Vec<Box<dyn SettingsWidget<View = V>>>,
 }
 
@@ -1313,23 +1242,13 @@ impl<V: warpui::View> Category<V> {
         title: &'static str,
         widgets: Vec<Box<dyn SettingsWidget<View = V>>>,
     ) -> Self {
-        Self {
-            title,
-            subtitle: None,
-            widgets,
-        }
-    }
-
-    pub(super) fn with_subtitle(mut self, subtitle: &'static str) -> Self {
-        self.subtitle = Some(subtitle);
-        self
+        Self { title, widgets }
     }
 }
 
 /// A [`Category`] with only the results which match a search query.
 pub(super) struct FilteredCategory<'a, V: warpui::View> {
     pub(super) title: &'static str,
-    pub(super) subtitle: Option<&'static str>,
     pub(super) widgets: Vec<&'a dyn SettingsWidget<View = V>>,
 }
 

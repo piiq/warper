@@ -5,7 +5,6 @@
 
 use self::internal_colors::{
     accent_overlay_2, fg_overlay_1, fg_overlay_2, fg_overlay_3, neutral_1, neutral_2, neutral_3,
-    neutral_4,
 };
 
 use super::{AnsiColor, AnsiColorIdentifier, Fill, TerminalColors, WarpTheme};
@@ -344,14 +343,6 @@ impl WarpTheme {
 
     pub fn inactive_pane_overlay(&self) -> Fill {
         fg_overlay_2(self)
-    }
-
-    pub fn subshell_background(&self) -> Fill {
-        Fill::Solid(neutral_4(self))
-    }
-
-    pub fn block_banner_background(&self) -> Fill {
-        Fill::Solid(neutral_3(self))
     }
 
     /// Background color for tooltips.

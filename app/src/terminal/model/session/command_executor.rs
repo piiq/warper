@@ -3,13 +3,10 @@ mod in_band_command_executor;
 mod local_command_executor;
 #[cfg(feature = "local_tty")]
 mod msys2_command_executor;
-mod tmux_executor;
 #[cfg(feature = "local_tty")]
 mod wsl_command_executor;
 use std::collections::HashMap;
 mod noop_command_executor;
-#[cfg(feature = "local_tty")]
-mod remote_command_executor;
 mod shared;
 
 use std::{any::Any, fmt::Debug, sync::Arc};
@@ -24,7 +21,7 @@ use crate::terminal::{
     event::ExecutedExecutorCommandEvent, model::session::Sessions, shell::Shell,
 };
 
-use super::{IsLegacySSHSession, SessionInfo};
+use super::SessionInfo;
 
 pub use in_band_command_executor::{
     is_in_band_command, InBandCommand, InBandCommandCancelledEvent, InBandCommandExecutor,
@@ -33,8 +30,6 @@ pub use in_band_command_executor::{
 #[cfg(feature = "local_tty")]
 pub use local_command_executor::LocalCommandExecutor;
 pub use noop_command_executor::NoOpCommandExecutor;
-#[cfg(feature = "local_tty")]
-pub use remote_command_executor::RemoteCommandExecutor;
 pub use shared::{shell_escape_single_quotes, shell_quote_arg, ExecutorCommandEvent};
 
 #[derive(Copy, Clone, Debug)]
@@ -93,12 +88,11 @@ pub fn new_command_executor_for_session(
     session_info: &SessionInfo,
     executor_command_tx: &Sender<ExecutorCommandEvent>,
     in_band_command_output_rx: Receiver<ExecutedExecutorCommandEvent>,
-    parent_session_info: Option<&SessionInfo>,
     ctx: &mut ModelContext<Sessions>,
 ) -> Arc<dyn CommandExecutor> {
     cfg_if::cfg_if! {
         if #[cfg(feature = "local_tty")] {
-            new_command_executor_for_local_tty_session(session_info, executor_command_tx, in_band_command_output_rx, parent_session_info, ctx)
+            new_command_executor_for_local_tty_session(session_info, executor_command_tx, in_band_command_output_rx, ctx)
         } else {
             Arc::new(NoOpCommandExecutor::default())
         }
@@ -110,41 +104,19 @@ fn new_command_executor_for_local_tty_session(
     session_info: &SessionInfo,
     executor_command_tx: &Sender<ExecutorCommandEvent>,
     in_band_command_output_rx: Receiver<ExecutedExecutorCommandEvent>,
-    parent_session_info: Option<&SessionInfo>,
     ctx: &mut ModelContext<Sessions>,
 ) -> Arc<dyn CommandExecutor> {
     use msys2_command_executor::MSYS2CommandExecutor;
     use settings::Setting as _;
-    use tmux_executor::TmuxCommandExecutor;
     use warpui::SingletonEntity as _;
     use wsl_command_executor::WslCommandExecutor;
 
     use crate::{
-        features::FeatureFlag,
         settings::DebugSettings,
         terminal::{
-            available_shells::AvailableShells,
-            model::session::{BootstrapSessionType, ShellLaunchData},
-            shell::ShellType,
+            available_shells::AvailableShells, model::session::ShellLaunchData, shell::ShellType,
         },
     };
-
-    if FeatureFlag::SSHTmuxWrapper.is_enabled()
-        && session_info.tmux_control_mode
-        // We don't allow nested tmux warpification, so if our parent session is already warified using
-        // tmux then we shouldn't.
-        && !parent_session_info.is_some_and(|s| s.tmux_control_mode)
-    {
-        log::info!("creating a tmux executor!");
-        let executor = Arc::new(TmuxCommandExecutor::new(executor_command_tx.clone()));
-        let executor_clone = executor.clone();
-        ctx.spawn_stream_local(
-            in_band_command_output_rx,
-            move |_, event, _| executor_clone.handle_executed_command_event(event),
-            |_, _| {}, /* on_done */
-        );
-        return executor;
-    }
 
     let debug_settings = DebugSettings::as_ref(ctx);
     let are_in_band_generators_for_all_sessions_enabled_debug_setting = debug_settings
@@ -153,31 +125,25 @@ fn new_command_executor_for_local_tty_session(
     let should_force_disable_in_band_generators =
         debug_settings.force_disable_in_band_generators.value();
 
-    let is_legacy_ssh_session = matches!(
-        &session_info.is_legacy_ssh_session,
-        IsLegacySSHSession::Yes { .. }
-    );
-
     let force_use_in_band_generators = session_info.shell.force_in_band_command_executor()
         || *are_in_band_generators_for_all_sessions_enabled_debug_setting;
 
-    match &session_info.session_type {
-        BootstrapSessionType::Local if !force_use_in_band_generators => {
-            let shell_type = session_info.shell.shell_type();
+    if !force_use_in_band_generators {
+        let shell_type = session_info.shell.shell_type();
 
-            log::info!("creating a local executor!");
-            match &session_info.launch_data {
-                Some(ShellLaunchData::Executable {
-                    executable_path, ..
-                }) => Arc::new(LocalCommandExecutor::new(
-                    Some(executable_path.to_owned()),
-                    shell_type,
-                )),
+        log::info!("creating a local executor!");
+        match &session_info.launch_data {
+            Some(ShellLaunchData::Executable {
+                executable_path, ..
+            }) => Arc::new(LocalCommandExecutor::new(
+                Some(executable_path.to_owned()),
+                shell_type,
+            )),
 
-                Some(ShellLaunchData::MSYS2 {
-                    executable_path, ..
-                }) => {
-                    let windows_native_shell_path =
+            Some(ShellLaunchData::MSYS2 {
+                executable_path, ..
+            }) => {
+                let windows_native_shell_path =
                         AvailableShells::handle(ctx).read(ctx, |shells, _ctx| {
                             shells
                                 .find_known_shell_by_type(ShellType::PowerShell)
@@ -191,74 +157,46 @@ fn new_command_executor_for_local_tty_session(
                                     }
                                 })
                         });
-                    Arc::new(MSYS2CommandExecutor::new(
-                        windows_native_shell_path,
-                        executable_path.to_owned(),
-                    ))
-                }
-                Some(ShellLaunchData::WSL { distro }) => {
-                    Arc::new(WslCommandExecutor::new(distro.to_owned(), shell_type))
-                }
-                None => {
-                    if let Some(wsl_name) = session_info.wsl_name() {
-                        Arc::new(WslCommandExecutor::new(wsl_name.to_owned(), shell_type))
-                    } else {
-                        Arc::new(LocalCommandExecutor::new(None, shell_type))
-                    }
+                Arc::new(MSYS2CommandExecutor::new(
+                    windows_native_shell_path,
+                    executable_path.to_owned(),
+                ))
+            }
+            Some(ShellLaunchData::WSL { distro }) => {
+                Arc::new(WslCommandExecutor::new(distro.to_owned(), shell_type))
+            }
+            None => {
+                if let Some(wsl_name) = session_info.wsl_name() {
+                    Arc::new(WslCommandExecutor::new(wsl_name.to_owned(), shell_type))
+                } else {
+                    Arc::new(LocalCommandExecutor::new(None, shell_type))
                 }
             }
         }
-        BootstrapSessionType::WarpifiedRemote
-            if is_legacy_ssh_session
-                && !FeatureFlag::InBandGeneratorsForSSH.is_enabled()
-                && !force_use_in_band_generators =>
-        {
-            if let IsLegacySSHSession::Yes { socket_path } = &session_info.is_legacy_ssh_session {
-                let wsl_distro = parent_session_info
-                    .and_then(|session| session.wsl_name())
-                    .map(ToOwned::to_owned);
-                log::info!("creating a legacy ssh executor!");
-                Arc::new(RemoteCommandExecutor::new(socket_path.clone(), wsl_distro))
-            } else {
-                unreachable!("Unreachable because of match! above. Unfortunately if let guards in rust are still experimental.")
-            }
-        }
-        _ => {
-            if *should_force_disable_in_band_generators {
-                // The user has manually disabled in-band generators via command
-                // modifying 'user defaults', so pass a no-op command executor.
-                //
-                // This code path exists as a fail-safe for disabling in-band
-                // generators if some unforeseen severe issue surfaces during or
-                // shortly after subshells launch. The setting that triggers this
-                // codepath is only accessible via a user defaults command that a Warp
-                // engineer would have given to the user via some first-hand
-                // correspondance (e.g. GitHub issues).
-                log::info!("creating a no-op executor!");
-                Arc::new(NoOpCommandExecutor::new())
-            } else {
-                log::info!("creating an in-band command executor!");
-                let (in_band_command_cancelled_tx, in_band_command_cancelled_rx) =
-                    async_channel::unbounded();
-                let executor = Arc::new(InBandCommandExecutor::new(
-                    executor_command_tx.clone(),
-                    in_band_command_cancelled_tx.clone(),
-                ));
-                let executor_clone = executor.clone();
-                ctx.spawn_stream_local(
-                    in_band_command_output_rx,
-                    move |_, event, _| executor_clone.handle_executed_command_event(event),
-                    |_, _| {}, /* on_done */
-                );
-                let executor_clone = executor.clone();
-                ctx.spawn_stream_local(
-                    in_band_command_cancelled_rx,
-                    move |_, event, _| executor_clone.handle_cancelled_in_band_command_event(event),
-                    |_, _| {}, /* on_done */
-                );
-                executor
-            }
-        }
+    } else if *should_force_disable_in_band_generators {
+        log::info!("creating a no-op executor!");
+        Arc::new(NoOpCommandExecutor::new())
+    } else {
+        log::info!("creating an in-band command executor!");
+        let (in_band_command_cancelled_tx, in_band_command_cancelled_rx) =
+            async_channel::unbounded();
+        let executor = Arc::new(InBandCommandExecutor::new(
+            executor_command_tx.clone(),
+            in_band_command_cancelled_tx.clone(),
+        ));
+        let executor_clone = executor.clone();
+        ctx.spawn_stream_local(
+            in_band_command_output_rx,
+            move |_, event, _| executor_clone.handle_executed_command_event(event),
+            |_, _| {}, /* on_done */
+        );
+        let executor_clone = executor.clone();
+        ctx.spawn_stream_local(
+            in_band_command_cancelled_rx,
+            move |_, event, _| executor_clone.handle_cancelled_in_band_command_event(event),
+            |_, _| {}, /* on_done */
+        );
+        executor
     }
 }
 

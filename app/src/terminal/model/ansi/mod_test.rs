@@ -6,11 +6,33 @@ use super::*;
 use crate::terminal::model::index::VisibleRow;
 use crate::terminal::model::session::SessionId;
 use crate::terminal::model::{ansi::InputBufferValue, selection::ScrollDelta};
-use std::{collections::HashSet, io, io::Write, path::PathBuf};
+use std::{collections::HashSet, io, io::Write};
 
 const HEX_ENCODED_JSON_DCS_START: &[u8] = &[0x1b, 0x50, 0x24, 0x64];
-const UNENCODED_JSON_DCS_START: &[u8] = &[0x1b, 0x50, 0x24, 0x66];
 const DCS_END: &[u8] = &[0x9c];
+
+#[test]
+fn removed_shell_integration_hooks_are_unknown() {
+    for name in [
+        "PreInteractiveSSHSession",
+        "SSH",
+        "InitSubshell",
+        "SourcedRcFileForWarp",
+        "InitSsh",
+        "RemoteWarpificationIsUnavailable",
+        "SshTmuxInstaller",
+        "TmuxInstallFailed",
+        "ExitShell",
+    ] {
+        let payload = serde_json::json!({ "hook": name, "value": {} });
+        let error = serde_json::from_value::<DProtoHook>(payload).unwrap_err();
+        assert!(
+            error.to_string().contains("unknown variant"),
+            "{name}: {error}"
+        );
+        assert!(DProtoHook::default_from_name(name).is_none(), "{name}");
+    }
+}
 
 struct MockHandler {
     index: CharsetIndex,
@@ -188,15 +210,6 @@ impl Handler for MockHandler {
         });
     }
 
-    fn pre_interactive_ssh_session(&mut self, data: PreInteractiveSSHSessionValue) {
-        self.d_proto_hooks
-            .push(DProtoHook::PreInteractiveSSHSession { value: data })
-    }
-
-    fn ssh(&mut self, data: SSHValue) {
-        self.d_proto_hooks.push(DProtoHook::SSH { value: data });
-    }
-
     fn init_shell(&mut self, data: InitShellValue) {
         self.d_proto_hooks
             .push(DProtoHook::InitShell { value: data });
@@ -209,20 +222,6 @@ impl Handler for MockHandler {
     fn input_buffer(&mut self, data: super::InputBufferValue) {
         self.d_proto_hooks
             .push(DProtoHook::InputBuffer { value: data })
-    }
-
-    fn init_subshell(&mut self, data: InitSubshellValue) {
-        self.d_proto_hooks
-            .push(DProtoHook::InitSubshell { value: data })
-    }
-
-    fn init_ssh(&mut self, data: InitSshValue) {
-        self.d_proto_hooks.push(DProtoHook::InitSsh { value: data })
-    }
-
-    fn sourced_rc_file(&mut self, data: SourcedRcFileForWarpValue) {
-        self.d_proto_hooks
-            .push(DProtoHook::SourcedRcFileForWarp { value: data })
     }
 
     fn pluggable_notification(&mut self, title: Option<String>, body: String) {
@@ -482,36 +481,6 @@ fn named_color_to_ansi_escape_invalid() {
 }
 
 #[test]
-fn parse_dcs_ssh() {
-    let bytes = hex_encoded_dcs_string(
-        r#"{
-                "hook": "SSH",
-                "value": {
-                    "socket_path": "~/.ssh/9001",
-                    "remote_shell": "zsh",
-                    "session_id": 167303092612201,
-                    "remote_session_id": 167303092612202
-                }
-            }"#,
-    );
-    let (_, handler) = parse_bytes(&bytes);
-
-    assert_eq!(handler.d_proto_hooks.len(), 1);
-    match handler.d_proto_hooks.first().unwrap() {
-        DProtoHook::SSH { value } => assert_eq!(
-            *value,
-            SSHValue {
-                socket_path: PathBuf::from("~/.ssh/9001"),
-                remote_shell: "zsh".to_string(),
-                session_id: Some(167303092612201),
-                remote_session_id: Some(167303092612202),
-            }
-        ),
-        _ => panic!("incorrect dcs value"),
-    };
-}
-
-#[test]
 fn parse_dcs_precmd() {
     let bytes = hex_encoded_dcs_string(
         r#"{
@@ -723,59 +692,6 @@ fn parse_dcs_input_buffer() {
             InputBufferValue {
                 buffer: "ls -al dir".to_string(),
                 session_id: Some(167303092612201)
-            }
-        ),
-        _ => panic!("incorrect dcs value"),
-    }
-}
-
-#[test]
-fn parse_sourced_rc_file_hook() {
-    let rc_file_hook = r#"{"hook": "SourcedRcFileForWarp", "value": { "shell": "zsh" }}"#;
-    let bytes = [
-        UNENCODED_JSON_DCS_START,
-        &Vec::from(rc_file_hook.as_bytes()),
-        DCS_END,
-    ]
-    .concat();
-
-    let (_, handler) = parse_bytes(&bytes);
-
-    assert_eq!(handler.d_proto_hooks.len(), 1);
-    match handler.d_proto_hooks.first().unwrap() {
-        DProtoHook::SourcedRcFileForWarp { value } => assert_eq!(
-            *value,
-            SourcedRcFileForWarpValue {
-                shell: "zsh".to_owned(),
-                uname: None,
-                tmux: None,
-            }
-        ),
-        _ => panic!("incorrect dcs value"),
-    }
-}
-
-#[test]
-fn parse_sourced_rc_file_hook_with_uname() {
-    let rc_file_hook =
-        r#"{"hook": "SourcedRcFileForWarp", "value": { "shell": "zsh", "uname": "Darwin" }}"#;
-    let bytes = [
-        UNENCODED_JSON_DCS_START,
-        &Vec::from(rc_file_hook.as_bytes()),
-        DCS_END,
-    ]
-    .concat();
-
-    let (_, handler) = parse_bytes(&bytes);
-
-    assert_eq!(handler.d_proto_hooks.len(), 1);
-    match handler.d_proto_hooks.first().unwrap() {
-        DProtoHook::SourcedRcFileForWarp { value } => assert_eq!(
-            *value,
-            SourcedRcFileForWarpValue {
-                shell: "zsh".to_owned(),
-                uname: Some("Darwin".to_owned()),
-                tmux: None,
             }
         ),
         _ => panic!("incorrect dcs value"),

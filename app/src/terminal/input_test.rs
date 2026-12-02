@@ -29,7 +29,7 @@ use crate::terminal::model::ansi::{Handler, PrecmdValue};
 use crate::terminal::model::blocks::{insert_block, BlockListPoint};
 use crate::terminal::model::grid::Dimensions as _;
 use crate::terminal::model::index::Side;
-use crate::terminal::model::session::{BootstrapSessionType, SessionInfo};
+use crate::terminal::model::session::{SessionInfo, SessionType};
 use crate::terminal::model::terminal_model::BlockIndex;
 
 use chrono::Local;
@@ -319,11 +319,9 @@ fn bootstrap_terminal(
                 session_info,
                 restored_block_commands,
                 rcfiles_duration_seconds,
-                spawning_command,
             } = bootstrapped_event;
             sessions.initialize_bootstrapped_session(
                 *session_info,
-                spawning_command,
                 restored_block_commands,
                 rcfiles_duration_seconds,
                 ctx,
@@ -357,7 +355,7 @@ pub async fn add_window_with_bootstrapped_terminal(
 
     let session_info = session_info
         .unwrap_or_else(SessionInfo::new_for_test)
-        .with_session_type(BootstrapSessionType::Local)
+        .with_session_type(SessionType::Local)
         .with_shell_type(shell_type);
     let history_file_commands = history_file_commands.unwrap_or_default();
 
@@ -377,7 +375,6 @@ pub async fn add_window_with_bootstrapped_terminal(
             .map(|command| HistoryEntry::command_at_time(command, Local::now(), None, true))
             .collect_vec(),
         rcfiles_duration_seconds: None,
-        spawning_command: "test command".to_string(),
     };
     bootstrap_terminal(&terminal, bootstrapped_event, app);
 
@@ -4177,7 +4174,7 @@ fn cli_clipboard_preserves_mixed_paths_and_attaches_one_image_representation() {
                     should_auto_toggle_input: false,
                     listener: None,
                     plugin_version: None,
-                    remote_host: None,
+
                     draft_text: None,
                     custom_command_prefix: None,
                 },

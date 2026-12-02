@@ -15,8 +15,6 @@ use crate::terminal::model::block::{Block, SerializedBlock};
 use crate::terminal::model::bootstrap::BootstrapStage;
 use crate::terminal::model::index::{Point, VisibleRow};
 use crate::terminal::model::iterm_image::ITermImage;
-use crate::terminal::view::SeparatorId;
-use crate::terminal::view::WithinBlockBanner;
 use crate::terminal::{
     event::{
         BlockType, Event as TerminalEvent,
@@ -108,11 +106,7 @@ pub enum BlockHeightItem {
         height_when_visible: BlockHeight,
         banner: InlineBannerItem,
     },
-    SubshellSeparator {
-        /// The height of the separator in `Lines`.
-        height_when_visible: BlockHeight,
-        separator_id: SeparatorId,
-    },
+
     RichContent(RichContentItem),
 }
 
@@ -126,10 +120,6 @@ impl BlockHeightItem {
                 ..
             }
             | BlockHeightItem::InlineBanner {
-                height_when_visible,
-                ..
-            }
-            | BlockHeightItem::SubshellSeparator {
                 height_when_visible,
                 ..
             } => *height_when_visible,
@@ -514,9 +504,6 @@ impl BlockList {
     /// 4. We progress through the bootstrap stages with the `finalize_block_and_advance_list` function.
     /// 5. After we hit `BootstrapStage::PostBootstrapPrecmd`, it's normal
     /// execution. `finalize_block_and_advance_list` is still the main function to advance the block list.
-    /// 6. If `reinit_shell` is called, we are bootstrapping another shell
-    /// session. We would revert back to step 3. The invariant of the default
-    /// block always being there is unchanged.
     #[allow(clippy::too_many_arguments)]
     fn new_internal(
         sizes: BlockSize,
@@ -818,20 +805,6 @@ impl BlockList {
         }
     }
 
-    pub fn append_subshell_separator(
-        &mut self,
-        separator_id: SeparatorId,
-        subshell_separator_height: f32,
-    ) {
-        self.insert_non_block_item_before_block(
-            self.active_block_index(),
-            BlockHeightItem::SubshellSeparator {
-                separator_id,
-                height_when_visible: BlockHeight::from(subshell_separator_height),
-            },
-        );
-    }
-
     /// Insert a rich content `View` at the end of the BlockList.
     pub fn append_rich_content(
         &mut self,
@@ -916,9 +889,7 @@ impl BlockList {
             BlockHeightUpdate::Insertion(inserted_index),
             matches!(
                 item,
-                BlockHeightItem::InlineBanner { .. }
-                    | BlockHeightItem::RichContent(_)
-                    | BlockHeightItem::SubshellSeparator { .. }
+                BlockHeightItem::InlineBanner { .. } | BlockHeightItem::RichContent(_)
             ),
         );
 
@@ -1084,9 +1055,7 @@ impl BlockList {
             BlockHeightUpdate::Insertion(inserted_index),
             matches!(
                 item,
-                BlockHeightItem::InlineBanner { .. }
-                    | BlockHeightItem::RichContent(_)
-                    | BlockHeightItem::SubshellSeparator { .. }
+                BlockHeightItem::InlineBanner { .. } | BlockHeightItem::RichContent(_)
             ),
         );
 
@@ -1177,16 +1146,6 @@ impl BlockList {
         } else {
             None
         }
-    }
-
-    /// The setter for Block::block_banner needs to update the block_heights SumTree in order to
-    /// keep that data structure in sync.
-    pub(in crate::terminal) fn set_active_block_banner(
-        &mut self,
-        block_banner: Option<WithinBlockBanner>,
-    ) {
-        self.active_block_mut().block_banner = block_banner;
-        self.update_active_block_height();
     }
 
     pub fn active_block_mut(&mut self) -> &mut Block {
@@ -1508,7 +1467,6 @@ impl BlockList {
         let active_block_index = self.active_block_index();
         self.update_blocks_and_sumtree(
             None,
-            None,
             move |b| {
                 if active_block_index == b.index() || update_old_blocks {
                     b.resize(size);
@@ -1522,13 +1480,9 @@ impl BlockList {
         );
     }
 
-    /// Helper function to update each block--ensuring the BlockHeights sumtree is appropriately
-    /// updated to reflect the change in height. If subshell_separator_height is Some, update
-    /// BlockHeightItem::SubshellSeparator to that new value. If it is None, leave it at the
-    /// current value.
+    /// Update blocks and keep their recorded heights in sync.
     fn update_blocks_and_sumtree<F, G>(
         &mut self,
-        subshell_separator_height: Option<f32>,
         rich_content_heights: Option<&HashMap<EntityId, f64>>,
         block_update_fn: F,
         gap_update_fn: G,
@@ -1566,19 +1520,6 @@ impl BlockList {
                                 .current_height
                                 .into(),
                         ));
-                    }
-                    BlockHeightItem::SubshellSeparator {
-                        separator_id,
-                        height_when_visible,
-                        ..
-                    } => {
-                        let height_when_visible = subshell_separator_height
-                            .map(|h| h.into())
-                            .unwrap_or(*height_when_visible);
-                        new_sum_tree.push(BlockHeightItem::SubshellSeparator {
-                            separator_id: *separator_id,
-                            height_when_visible,
-                        });
                     }
                     BlockHeightItem::RichContent(RichContentItem {
                         content_type,
@@ -1636,26 +1577,16 @@ impl BlockList {
         }
     }
 
-    pub fn update_blockheight_items(
-        &mut self,
-        padding: BlockPadding,
-        subshell_separator_height: f32,
-    ) {
+    pub fn update_blockheight_items(&mut self, padding: BlockPadding) {
         self.padding = padding;
         // Clear the selection since the height of the block list changed.
         self.clear_selection();
-        self.update_blocks_and_sumtree(
-            Some(subshell_separator_height),
-            None,
-            move |b| b.update_padding(padding),
-            |_| {},
-        );
+        self.update_blocks_and_sumtree(None, move |b| b.update_padding(padding), |_| {});
     }
 
     pub fn set_show_bootstrap_block(&mut self, show_bootstrap_block: bool) {
         self.show_warp_bootstrap_block = show_bootstrap_block;
         self.update_blocks_and_sumtree(
-            None,
             None,
             move |b| b.set_show_bootstrap_block(show_bootstrap_block),
             |_| {},
@@ -1663,13 +1594,12 @@ impl BlockList {
     }
 
     pub fn update_rich_content_heights(&mut self, updated_heights: &HashMap<EntityId, f64>) {
-        self.update_blocks_and_sumtree(None, Some(updated_heights), |_| {}, |_| {});
+        self.update_blocks_and_sumtree(Some(updated_heights), |_| {}, |_| {});
     }
 
     pub fn set_show_in_band_command_blocks(&mut self, should_show_in_band_command_blocks: bool) {
         self.show_in_band_command_blocks = should_show_in_band_command_blocks;
         self.update_blocks_and_sumtree(
-            None,
             None,
             move |b| b.set_show_in_band_command_blocks(should_show_in_band_command_blocks),
             |_| {},
@@ -1679,7 +1609,6 @@ impl BlockList {
     pub fn set_show_memory_stats(&mut self, should_show_memory_stats: bool) {
         self.show_memory_stats = should_show_memory_stats;
         self.update_blocks_and_sumtree(
-            None,
             None,
             move |b| b.set_show_memory_stats(should_show_memory_stats),
             |_| {},
@@ -2075,20 +2004,6 @@ impl BlockList {
         }
     }
 
-    pub fn reinit_shell(&mut self) {
-        let active_block = self.active_block_mut();
-        active_block.finish(0);
-        self.update_active_block_height();
-
-        self.create_new_block(
-            BlockId::new(),
-            BootstrapStage::WarpInput,
-            None, /* precmd_value */
-            None, /* restored_block_is_local */
-        );
-        self.bootstrap_stage = BootstrapStage::WarpInput;
-    }
-
     /// Starts the active block and resets block-to-block state. For local sessions, this is called
     /// from the input editor when it sends user bytes to the pty (usually the
     /// next command to run, but also ctrl-d). Once we've written to the pty on
@@ -2174,7 +2089,7 @@ impl BlockList {
                     height_when_visible,
                     ..
                 } if *height_when_visible > BlockHeight::zero() => true,
-                // Exclude gaps, restored block separators, and subshell separators
+                // Exclude gaps and restored block separators
                 _ => false,
             };
 
@@ -3080,7 +2995,6 @@ impl Item for BlockHeightItem {
             BlockHeightItem::Gap(_)
             | BlockHeightItem::RestoredBlockSeparator { .. }
             | BlockHeightItem::InlineBanner { .. }
-            | BlockHeightItem::SubshellSeparator { .. }
             | BlockHeightItem::RichContent { .. } => 0,
         };
 

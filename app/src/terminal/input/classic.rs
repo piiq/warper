@@ -11,12 +11,10 @@ use crate::{
             },
             get_input_box_top_border_width, InputDropTargetData,
         },
-        settings::{SpacingMode, TerminalSettings},
+        settings::TerminalSettings,
         view::TerminalAction,
-        warpify::render::{render_subshell_flag, render_subshell_flag_pole},
     },
 };
-use pathfinder_geometry::vector::vec2f;
 use settings::Setting;
 use warpui::{
     elements::{
@@ -26,7 +24,7 @@ use warpui::{
     AppContext, SingletonEntity,
 };
 
-use super::{should_render_prompt_using_editor_decorator_elements, Input, SubshellRenderState};
+use super::{should_render_prompt_using_editor_decorator_elements, Input};
 
 impl Input {
     /// Renders the input using the shell's PS1 prompt.
@@ -91,10 +89,6 @@ impl Input {
         let app_editor_settings = AppEditorSettings::as_ref(app);
         let show_vim_status = vim_state.is_some() && *app_editor_settings.vim_status_bar.value();
 
-        let is_compact_mode = matches!(
-            TerminalSettings::as_ref(app).spacing_mode.value(),
-            SpacingMode::Compact
-        );
         let mut column = Flex::column();
 
         column.add_children([prompt_top_padding_row.finish(), prompt_row.finish()]);
@@ -106,41 +100,6 @@ impl Input {
                 .with_margin_bottom(4.)
                 .finish(),
         );
-
-        let subshell_flag = self.get_subshell_flag_render_state(&model, is_compact_mode, app);
-
-        let should_extend_flag = subshell_flag.is_some();
-
-        if should_extend_flag {
-            let max_height = self.size_info(app).pane_height_px().as_f32();
-            stack.add_positioned_child(
-                render_subshell_flag_pole(max_height, theme.subshell_background()),
-                OffsetPositioning::offset_from_parent(
-                    vec2f(0.0, 0.0),
-                    ParentOffsetBounds::ParentBySize,
-                    ParentAnchor::TopLeft,
-                    ChildAnchor::TopLeft,
-                ),
-            );
-        }
-
-        if let Some(SubshellRenderState::Flag(command)) = subshell_flag {
-            let flag = render_subshell_flag(
-                command,
-                appearance.monospace_font_family(),
-                appearance.monospace_font_size(),
-                theme,
-            );
-            stack.add_positioned_child(
-                flag,
-                OffsetPositioning::offset_from_parent(
-                    vec2f(0.0, 0.0),
-                    ParentOffsetBounds::Unbounded,
-                    ParentAnchor::TopLeft,
-                    ChildAnchor::TopLeft,
-                ),
-            );
-        }
 
         if let Some(vim_state) = vim_state.as_ref() {
             if show_vim_status {

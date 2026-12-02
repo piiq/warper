@@ -550,7 +550,6 @@ impl TerminalManager {
             .is_shell_debug_mode_enabled
             .value();
         let is_honor_ps1_enabled = *SessionSettings::as_ref(ctx).honor_ps1;
-        let enable_ssh_wrapper = false;
 
         let size: crate::terminal::SizeInfo = model.lock().block_list().size().to_owned();
         let options = PtyOptions {
@@ -559,7 +558,6 @@ impl TerminalManager {
             shell_starter,
             start_dir: startup_directory,
             env_vars,
-            enable_ssh_wrapper,
             shell_debug_mode: is_shell_debug_mode_enabled,
             honor_ps1: is_honor_ps1_enabled,
             close_fds: true,
@@ -607,7 +605,6 @@ impl TerminalManager {
     ) {
         let poller_weak_handle = terminal_attributes_poller.downgrade();
         let view_weak_handle = terminal_view.downgrade();
-        let view_weak_handle_2 = view_weak_handle.clone();
 
         // Used to track the index of the started block across the view <-> poller interactions.
         let block_index: Rc<RefCell<Option<BlockIndex>>> = Rc::new(RefCell::new(None));
@@ -628,34 +625,18 @@ impl TerminalManager {
                         Some(model.lock().block_list().active_block_index());
 
                     let password_notification_setting_on = show_password_notifications(ctx);
-                    let pane_handling_ssh_upload =
-                        view_weak_handle_2.upgrade(ctx).is_some_and(|view| {
-                            view.update(ctx, |terminal_view, _ctx| terminal_view.is_ssh_uploader())
-                        });
-                    let should_poll_for_password_prompt = password_notification_setting_on
-                        || (pane_handling_ssh_upload && FeatureFlag::SshDragAndDrop.is_enabled());
-
-                    if should_poll_for_password_prompt {
+                    if password_notification_setting_on {
                         poller.update(ctx, |model, ctx| {
                             model.start_polling(ctx);
                         });
                     }
                 }
-                TerminalViewEvent::BlockCompleted { block, .. } => {
+                TerminalViewEvent::BlockCompleted { .. } => {
                     // If the poller was turned on, that means that the next BlockCompleted
                     // event would have been for the same block.
                     poller.update(ctx, |model, _ctx| {
                         model.stop_polling();
                     });
-
-                    if let Some(view) = view_weak_handle_2.upgrade(ctx) {
-                        view.update(ctx, |terminal_view, ctx| {
-                            if terminal_view.is_ssh_uploader() {
-                                let exit_code = block.exit_code;
-                                terminal_view.propagate_upload_finished_event(exit_code, ctx);
-                            }
-                        })
-                    }
                 }
                 _ => {}
             }
@@ -686,12 +667,6 @@ impl TerminalManager {
                     && termios.local_flags.contains(LocalFlags::ICANON);
 
                 if might_be_password_prompt {
-                    if FeatureFlag::SshDragAndDrop.is_enabled() {
-                        view.update(ctx, |view, ctx| {
-                            view.propagate_password_request(ctx);
-                        });
-                    }
-
                     // Only send the notification if the user is navigated away from the window
                     // when the password prompt appears. If the password prompt appears and they
                     // are not navigated away, don't poll again since we would then send a notification

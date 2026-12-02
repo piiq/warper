@@ -3,8 +3,6 @@ use warpui::{prelude::ChildView, Element, EntityId, View, ViewContext, ViewHandl
 use crate::terminal::{
     block_list_viewport::ScrollPositionUpdate,
     model::{blocks::RichContentItem, rich_content::RichContentType, terminal_model::BlockIndex},
-    ssh::{error::SshErrorBlock, install_tmux::SshInstallTmuxBlock, warpify::SshWarpifyBlock},
-    warpify::success_block::WarpifySuccessBlock,
     TerminalView,
 };
 
@@ -30,10 +28,6 @@ pub enum RichContentInsertionPosition {
 pub struct RichContent {
     view_id: EntityId,
     element_builder: Box<dyn Fn() -> Box<dyn Element>>,
-
-    /// Optional rich content view-specific metadata to be passed to the `BlocklistElement` for
-    /// rendering.
-    metadata: Option<RichContentMetadata>,
 }
 
 impl RichContent {
@@ -50,13 +44,7 @@ impl RichContent {
         Self {
             view_id,
             element_builder,
-            metadata: None,
         }
-    }
-
-    pub fn with_metadata(mut self, metadata: RichContentMetadata) -> Self {
-        self.metadata = Some(metadata);
-        self
     }
 
     /// Build a new `ChildView` element for this rich content
@@ -68,40 +56,9 @@ impl RichContent {
         self.view_id
     }
 
-    /// Returns a reference to the metadata, if present.
-    pub fn metadata(&self) -> Option<&RichContentMetadata> {
-        self.metadata.as_ref()
+    pub(super) fn to_block_list_element_render_params(&self) -> (EntityId, Box<dyn Element>) {
+        (self.view_id(), self.element())
     }
-
-    pub fn metadata_mut(&mut self) -> Option<&mut RichContentMetadata> {
-        self.metadata.as_mut()
-    }
-
-    pub(super) fn to_block_list_element_render_params(
-        &self,
-    ) -> (EntityId, Box<dyn Element>, Option<RichContentMetadata>) {
-        (self.view_id(), self.element(), self.metadata.clone())
-    }
-}
-
-/// `RichContent` view-specific metadata required for rendering in the `BlocklistElement`.
-#[derive(Clone, Debug)]
-pub enum RichContentMetadata {
-    SshWarpifyBlock {
-        ssh_warpify_block_handle: ViewHandle<SshWarpifyBlock>,
-    },
-    SshInstallTmuxBlock {
-        ssh_install_tmux_block_handle: ViewHandle<SshInstallTmuxBlock>,
-    },
-    SshErrorBlock {
-        ssh_error_block_handle: ViewHandle<SshErrorBlock>,
-    },
-    WarpifySuccessBlock {
-        bootstrap_success_block_handle: ViewHandle<WarpifySuccessBlock>,
-    },
-
-    TerminalViewZeroState,
-    PluginInstructionsBlock,
 }
 
 impl TerminalView {
@@ -118,7 +75,6 @@ impl TerminalView {
         &mut self,
         content_type: Option<RichContentType>,
         handle: ViewHandle<V>,
-        metadata: Option<RichContentMetadata>,
         position: RichContentInsertionPosition,
         ctx: &mut ViewContext<Self>,
     ) {
@@ -147,10 +103,7 @@ impl TerminalView {
             }
         }
 
-        let mut rich_content = RichContent::new(handle);
-        if let Some(metadata) = metadata {
-            rich_content = rich_content.with_metadata(metadata);
-        }
+        let rich_content = RichContent::new(handle);
         self.rich_content_views.push(rich_content);
 
         // Scroll to bottom

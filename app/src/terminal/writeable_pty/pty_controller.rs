@@ -120,8 +120,8 @@ impl<T: EventLoopSender> PtyController<T> {
             }) => {
                 me.initialize_shell(pending_session_info.as_ref(), ctx);
             }
-            ModelEvent::Handler(AnsiHandlerEvent::Bootstrapped { is_subshell, .. }) => {
-                me.shell_bootstrapped(*is_subshell);
+            ModelEvent::Handler(AnsiHandlerEvent::Bootstrapped { .. }) => {
+                me.shell_bootstrapped();
             }
             ModelEvent::Handler(AnsiHandlerEvent::SetBracketedPaste) => {
                 me.is_bracketed_paste_enabled = true;
@@ -232,9 +232,6 @@ impl<T: EventLoopSender> PtyController<T> {
                 }
                 ExecutorCommandEvent::CancelCommand { id } => {
                     me.cancel_in_band_command(id.as_str());
-                }
-                ExecutorCommandEvent::ExecuteTmuxCommand(command) => {
-                    me.send_write_to_event_loop(PtyWrite::TmuxCommand(command), ctx);
                 }
             },
             |_, _| (),
@@ -505,11 +502,7 @@ impl<T: EventLoopSender> PtyController<T> {
     }
 
     /// Handles the shell having finished bootstrapping.
-    fn shell_bootstrapped(&mut self, is_subshell: bool) {
-        if is_subshell {
-            self.is_user_command_executing = false;
-        }
-
+    fn shell_bootstrapped(&mut self) {
         // Now that we have bootstrapped, we can be sure that the bootstrap
         // file is no longer needed.
         self.bootstrap_file.take();

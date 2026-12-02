@@ -27,13 +27,8 @@ pub struct LineEditorStatus {
     /// `true` if the active session is zsh and precmd was received before the most recent end
     /// prompt marker.
     ///
-    /// When receiving an end prompt marker in zsh, this is used as a proxy to determine if the
-    /// session is bootstrapped -- the prompt markers are emitted by zsh regardless of whether or
-    /// not its a Warpified session, so to in order properly signal downstream that the line editor
-    /// (for Warpified sessions) is active, we must check if there was a corresponding precmd
-    /// emitted prior to the end prompt marker.
-    ///
-    /// Precmd is always emitted before prompt markers.
+    /// Zsh also emits prompt markers in plain shells. Require a preceding precmd
+    /// before treating the integrated shell's line editor as active.
     did_receive_zsh_precmd: bool,
 }
 

@@ -108,6 +108,10 @@ fn register_tests() -> HashMap<&'static str, BoxedBuilderFn> {
 
     // Add new tests here
     register_test!(test_single_command);
+    register_test!(test_plain_subshell_returns_to_integrated_shell);
+    #[cfg(unix)]
+    register_test!(test_ssh_runs_without_integration_wrapper);
+    register_test!(test_removed_integration_settings_are_ignored);
     register_test!(test_add_and_close_session);
     register_test!(test_add_many_sessions);
     register_test!(test_move_tab_to_new_window_preserves_session);
@@ -253,12 +257,6 @@ fn register_tests() -> HashMap<&'static str, BoxedBuilderFn> {
     register_test!(test_can_run_command_in_synced_panes_in_tab);
     register_test!(test_synced_panes_long_running_commands);
     register_test!(test_synced_inputs_terminal_mode_change_view_focus);
-
-    register_test!(test_can_bootstrap_local_bash_subshell);
-    register_test!(test_can_bootstrap_local_fish_subshell);
-    register_test!(test_can_bootstrap_local_zsh_subshell);
-
-    register_test!(test_can_auto_bootstrap);
 
     register_test!(test_tab_behavior_setting);
 

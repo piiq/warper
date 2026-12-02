@@ -177,11 +177,6 @@ pub enum ContextChipKind {
     KubernetesContext,
     SvnBranch,
     SvnDirtyItems,
-    // This is for backwards compatibility with the old "RemoteLogin" chip.
-    // We originally had two different chips for different input types, this has since been consolidated.
-    #[serde(alias = "RemoteLogin")]
-    Ssh,
-    Subshell,
 }
 
 impl ContextChipKind {
@@ -342,16 +337,6 @@ impl ContextChipKind {
                 None,
                 RefreshConfig::OnDemandOnly,
             )),
-            Self::Ssh => Some(ContextChip::builtin(
-                "Remote Login",
-                builtins::ssh_session,
-                RefreshConfig::OnDemandOnly,
-            )),
-            Self::Subshell => Some(ContextChip::builtin(
-                "subshell",
-                builtins::subshell,
-                RefreshConfig::OnDemandOnly,
-            )),
         }
     }
 
@@ -397,8 +382,6 @@ impl ContextChipKind {
             Self::KubernetesContext => ChipValue::Text("kube-context".to_string()),
             Self::SvnBranch => ChipValue::Text("svn-feature-branch".to_string()),
             Self::SvnDirtyItems => ChipValue::Text("3".to_string()),
-            Self::Ssh => ChipValue::Text("alice@127.0.0.1".to_string()),
-            Self::Subshell => ChipValue::Text("bash".to_string()),
         }
     }
 
@@ -424,8 +407,6 @@ impl ContextChipKind {
             Self::KubernetesContext => prompt_colors.input_prompt_kubernetes,
             Self::SvnBranch => prompt_colors.input_prompt_branch,
             Self::SvnDirtyItems => prompt_colors.input_prompt_svn,
-            Self::Ssh => prompt_colors.input_prompt_ssh,
-            Self::Subshell => prompt_colors.input_prompt_subshell,
 
             Self::Custom { .. } => ColorU::new(255, 255, 255, 255),
         };
@@ -507,13 +488,11 @@ impl ContextChipKind {
     pub fn udi_icon(&self) -> Option<Icon> {
         match self {
             Self::WorkingDirectory => Some(Icon::Folder),
-            Self::Username | Self::Ssh => Some(Icon::User),
+            Self::Username => Some(Icon::User),
             Self::Hostname => Some(Icon::Laptop),
             Self::Date => Some(Icon::CalendarDate),
             Self::Time12 | Self::Time24 => Some(Icon::Clock),
-            Self::VirtualEnvironment | Self::CondaEnvironment | Self::Subshell => {
-                Some(Icon::Terminal)
-            }
+            Self::VirtualEnvironment | Self::CondaEnvironment => Some(Icon::Terminal),
             Self::NodeVersion => Some(Icon::NodeJS),
             Self::ShellGitBranch | Self::SvnBranch => Some(Icon::GitBranch),
             Self::GitDiffStats | Self::SvnDirtyItems => Some(Icon::File),
@@ -531,7 +510,6 @@ pub fn available_chips() -> Vec<ContextChipKind> {
         ContextChipKind::WorkingDirectory,
         ContextChipKind::Username,
         ContextChipKind::Hostname,
-        ContextChipKind::Ssh,
         ContextChipKind::ShellGitBranch,
         ContextChipKind::GitDiffStats,
     ];
@@ -555,8 +533,7 @@ pub fn available_chips() -> Vec<ContextChipKind> {
 /// Parses [`display_chip::GitLineChanges`] from the raw shell command output stored in a
 /// [`GitDiffStats`](ContextChipKind::GitDiffStats) chip's value.
 ///
-/// Used as a fallback when `GitRepoStatusModel` is unavailable (e.g. remote sessions,
-/// local subshells).
+/// Used as a fallback when `GitRepoStatusModel` is unavailable.
 pub fn git_line_changes_from_chips(chips: &[ChipResult]) -> Option<display_chip::GitLineChanges> {
     chips.iter().find_map(|chip| {
         if matches!(chip.kind(), ContextChipKind::GitDiffStats) {

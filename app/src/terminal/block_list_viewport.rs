@@ -1297,7 +1297,6 @@ impl<'a> ViewportState<'a> {
             BlockHeightItem::Gap(_)
             | BlockHeightItem::RestoredBlockSeparator { .. }
             | BlockHeightItem::InlineBanner { .. }
-            | BlockHeightItem::SubshellSeparator { .. }
             | BlockHeightItem::RichContent { .. } => None,
         })
     }

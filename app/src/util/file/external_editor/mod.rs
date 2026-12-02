@@ -336,11 +336,8 @@ pub fn open_file_path_in_external_editor(
             open_file_path_with_editor(line_column_number, full_path, editor, ctx)
         }
         ResolvedEditor::TerminalCommand(command) => ctx.dispatch_global_action(
-            "root_view:open_new_tab_insert_subshell_command_and_bootstrap_if_supported",
-            &crate::root_view::SubshellCommandArg {
-                command,
-                shell_type: None,
-            },
+            "root_view:open_new_tab_with_command",
+            &crate::root_view::TerminalCommandArg { command },
         ),
     }
 }

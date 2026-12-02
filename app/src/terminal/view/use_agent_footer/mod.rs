@@ -1,14 +1,12 @@
-//! Shell integration and third-party CLI-agent controls for running commands.
+//! Third-party CLI-agent controls for running commands.
 
 use crate::editor::AttachedImage;
 use crate::terminal::cli_agent_footer::{AgentInputFooter, AgentInputFooterEvent};
 use crate::terminal::cli_agent_sessions::{CLIAgentInputEntrypoint, CLIAgentSessionsModel};
 
 use warpui::clipboard::{ClipboardContent, ImageData};
-mod warpify_footer;
 
 pub use crate::terminal::CLIAgent;
-use warpify_footer::{WarpifyFooterView, WarpifyFooterViewEvent};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,22 +14,12 @@ use std::time::Duration;
 use warpui::r#async::Timer;
 
 use parking_lot::FairMutex;
-use pathfinder_color::ColorU;
-use warp_core::{
-    features::FeatureFlag,
-    ui::{
-        appearance::Appearance,
-        color::contrast::{
-            high_enough_contrast, pick_best_foreground_color, MinimumAllowedContrast,
-        },
-        theme::{color::internal_colors, Fill as ThemeFill},
-    },
-};
+use warp_core::features::FeatureFlag;
 
 use warpui::{
     elements::{ChildView, Container, Empty},
-    AppContext, Element, Entity, EntityId, ModelHandle, SingletonEntity, TypedActionView, View,
-    ViewContext, ViewHandle,
+    AppContext, Element, Entity, EntityId, ModelHandle, SingletonEntity, View, ViewContext,
+    ViewHandle,
 };
 
 use crate::{
@@ -40,14 +28,11 @@ use crate::{
         model_events::{ModelEvent, ModelEventDispatcher},
         TerminalModel,
     },
-    ui_components::blended_colors,
-    view_components::action_button::ActionButtonTheme,
 };
 
 use warp_terminal::model::escape_sequences::{BRACKETED_PASTE_END, BRACKETED_PASTE_START};
 
-use super::{RichContentInsertionPosition, TerminalAction, TerminalView};
-use crate::terminal::view::block_banner::WarpificationMode;
+use super::{RichContentInsertionPosition, TerminalView};
 
 /// Small delay inserted between separate PTY writes to CLI agents.
 /// (Used both for the mode-switch prefix split and for the `DelayedEnter`
@@ -140,10 +125,6 @@ impl TerminalView {
         ctx: &mut ViewContext<Self>,
     ) {
         match event {
-            UseAgentToolbarEvent::Dismiss => {
-                self.hide_use_agent_footer_in_blocklist(ctx);
-                ctx.notify();
-            }
             UseAgentToolbarEvent::WriteToPty(text) => {
                 // Route like user-typed terminal input so shared-session viewers
                 // forward the write request to the sharer instead of only
@@ -166,17 +147,6 @@ impl TerminalView {
             UseAgentToolbarEvent::HideRichInput => {
                 self.close_cli_agent_rich_input_and_disable_auto_toggle(ctx);
             }
-            UseAgentToolbarEvent::Warpify { mode } => {
-                self.hide_use_agent_footer_in_blocklist(ctx);
-                match mode {
-                    WarpificationMode::Ssh { .. } => {
-                        self.handle_action(&TerminalAction::WarpifySSHSession, ctx);
-                    }
-                    WarpificationMode::Subshell { .. } => {
-                        self.handle_action(&TerminalAction::TriggerSubshellBootstrap, ctx);
-                    }
-                }
-            }
         }
     }
 
@@ -186,22 +156,14 @@ impl TerminalView {
 
     /// Checks if the footer should be rendered.
     /// Reads the CLI agent from the sessions model (single source of truth).
-    pub(super) fn should_render_use_agent_footer(
-        &self,
-        _model: &TerminalModel,
-        app: &AppContext,
-    ) -> bool {
-        self.use_agent_footer
-            .as_ref(app)
-            .warpify_mode(app)
+    pub(super) fn should_render_use_agent_footer(&self, app: &AppContext) -> bool {
+        CLIAgentSessionsModel::as_ref(app)
+            .session(self.view_id)
             .is_some()
-            || (CLIAgentSessionsModel::as_ref(app)
-                .session(self.view_id)
-                .is_some()
-                && *CLIAgentSettings::as_ref(app).should_render_cli_agent_footer)
+            && *CLIAgentSettings::as_ref(app).should_render_cli_agent_footer
     }
 
-    /// Returns the detected CLI agent for the active block's command, if any.
+    /// Returns the detected CLI agent for the executing command, if any.
     ///
     /// This method resolves aliases before detecting the CLI agent. For example,
     /// if a user has aliased `foo` to `claude`, running `foo` will detect Claude.
@@ -218,7 +180,7 @@ impl TerminalView {
     ) -> Option<(CLIAgent, Option<String>)> {
         let active_block = model.block_list().active_block();
 
-        if !active_block.is_active_and_long_running() {
+        if !active_block.is_executing() {
             return None;
         }
 
@@ -253,7 +215,7 @@ impl TerminalView {
         let (should_render_footer, is_alt_screen_active) = {
             let model = self.model.lock();
             (
-                self.should_render_use_agent_footer(&model, ctx),
+                self.should_render_use_agent_footer(ctx),
                 model.is_alt_screen_active(),
             )
         };
@@ -266,7 +228,6 @@ impl TerminalView {
         self.insert_rich_content(
             None,
             self.use_agent_footer.clone(),
-            None,
             RichContentInsertionPosition::Append {
                 insert_below_long_running_block: should_insert_after_block,
             },
@@ -565,7 +526,7 @@ impl TerminalView {
 
 /// Footer rendered at the bottom of the active long running block or alt screen element.
 ///
-/// Shows shell integration status and third-party CLI agent controls.
+/// Shows third-party CLI-agent controls.
 /// For CLI agent commands (e.g., Claude Code, Gemini CLI, Codex), displays a specialized
 /// footer with file attachment, rich input, and plugin controls.
 pub struct UseAgentToolbar {
@@ -574,13 +535,6 @@ pub struct UseAgentToolbar {
 
     // Shared agent input footer (renders CLI agent mode when a CLI session is active).
     agent_input_footer: ViewHandle<AgentInputFooter>,
-
-    // Warpify footer UI (shown when a subshell/SSH command is detected).
-    warpify_footer_view: ViewHandle<WarpifyFooterView>,
-    // `true` if the user has dismissed the footer.
-    //
-    // Footer dismissal is terminal pane-scoped, e.g. dismissal hides the footer for this
-    // specific terminal pane for the lifetime of the pane.
 }
 
 impl UseAgentToolbar {
@@ -594,13 +548,6 @@ impl UseAgentToolbar {
         // Subscribe to agent input footer events to forward CLI-relevant ones.
         ctx.subscribe_to_view(&agent_input_footer, |me, _, event, ctx| {
             me.handle_agent_input_footer_event(event, ctx);
-        });
-
-        let warpify_footer_view =
-            ctx.add_typed_action_view(|ctx| WarpifyFooterView::new(terminal_model.clone(), ctx));
-
-        ctx.subscribe_to_view(&warpify_footer_view, |me, _, event, ctx| {
-            me.handle_warpify_footer_event(event, ctx);
         });
 
         ctx.subscribe_to_model(model_event_dispatcher, |me, _, event, ctx| {
@@ -622,7 +569,6 @@ impl UseAgentToolbar {
         Self {
             terminal_view_id,
             agent_input_footer,
-            warpify_footer_view,
             terminal_model,
         }
     }
@@ -652,26 +598,9 @@ impl UseAgentToolbar {
         }
     }
 
-    fn handle_warpify_footer_event(
-        &mut self,
-        event: &WarpifyFooterViewEvent,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        match event {
-            WarpifyFooterViewEvent::Warpify { mode } => {
-                ctx.emit(UseAgentToolbarEvent::Warpify { mode: mode.clone() });
-            }
-
-            WarpifyFooterViewEvent::Dismiss => {
-                ctx.emit(UseAgentToolbarEvent::Dismiss);
-            }
-        }
-    }
-
     pub(in crate::terminal) fn notify_and_notify_children(&mut self, ctx: &mut ViewContext<Self>) {
         ctx.notify();
         self.agent_input_footer.update(ctx, |_, ctx| ctx.notify());
-        self.warpify_footer_view.update(ctx, |_, ctx| ctx.notify());
     }
 
     fn cli_agent(&self, app: &AppContext) -> Option<CLIAgent> {
@@ -679,38 +608,10 @@ impl UseAgentToolbar {
             .session(self.terminal_view_id)
             .map(|session| session.agent)
     }
-
-    /// Sets the current warpification mode. When set, the footer shows the
-    /// warpify view instead of the CLI agent or regular "Use agent" views.
-    pub(in crate::terminal) fn set_warpify_mode(
-        &mut self,
-        mode: WarpificationMode,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        self.warpify_footer_view.update(ctx, |view, ctx| {
-            view.set_mode(mode, ctx);
-        });
-        ctx.notify();
-    }
-
-    /// Clears the warpification mode so the footer reverts to its default behavior.
-    pub(in crate::terminal) fn clear_warpify_mode(&mut self, ctx: &mut ViewContext<Self>) {
-        self.warpify_footer_view.update(ctx, |view, ctx| {
-            view.clear_mode(ctx);
-        });
-        ctx.notify();
-    }
-
-    /// Returns the current warpification mode, if set.
-    pub(in crate::terminal) fn warpify_mode(&self, app: &AppContext) -> Option<WarpificationMode> {
-        self.warpify_footer_view.as_ref(app).mode().cloned()
-    }
 }
 
 /// Events emitted by UseAgentToolbar.
 pub enum UseAgentToolbarEvent {
-    /// The footer was dismissed.
-    Dismiss,
     /// Write text to the PTY (from CLI agent view).
     WriteToPty(String),
     /// Insert text into CLI agent rich input.
@@ -719,8 +620,6 @@ pub enum UseAgentToolbarEvent {
     OpenRichInput,
     /// Hide the rich input editor (same as Escape).
     HideRichInput,
-    /// User chose to warpify the subshell/SSH session.
-    Warpify { mode: WarpificationMode },
 }
 
 impl Entity for UseAgentToolbar {
@@ -733,11 +632,6 @@ impl View for UseAgentToolbar {
     }
 
     fn render(&self, app: &AppContext) -> Box<dyn Element> {
-        // If a warpify mode is set, delegate rendering to the warpify footer view.
-        if self.warpify_footer_view.as_ref(app).mode().is_some() {
-            return ChildView::new(&self.warpify_footer_view).finish();
-        }
-
         // Hide the toolbar entirely when CLI rich input is open,
         // since the Input view renders its own footer in that state.
         if CLIAgentSessionsModel::as_ref(app).is_input_open(self.terminal_view_id) {
@@ -765,96 +659,5 @@ impl View for UseAgentToolbar {
         }
 
         Empty::new().finish()
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct AgentFooterButtonTheme {
-    /// When set, enables alt-screen contrast adjustment for text and border.
-    terminal_model: Option<Arc<FairMutex<TerminalModel>>>,
-}
-
-impl AgentFooterButtonTheme {
-    pub fn new(terminal_model: Option<Arc<FairMutex<TerminalModel>>>) -> Self {
-        Self { terminal_model }
-    }
-
-    /// Returns the inferred background colour of the alt screen, if active.
-    fn inferred_alt_screen_bg(&self) -> Option<ColorU> {
-        let terminal_model = self.terminal_model.as_ref()?;
-        let terminal_model = terminal_model.lock();
-        terminal_model
-            .is_alt_screen_active()
-            .then(|| terminal_model.alt_screen().inferred_bg_color())
-            .flatten()
-    }
-
-    /// Picks a colour that contrasts well against `bg`, choosing between two
-    /// neutral candidates.
-    fn contrast_adjusted_color(
-        bg: ColorU,
-        default: ColorU,
-        contrast: MinimumAllowedContrast,
-        appearance: &Appearance,
-    ) -> ColorU {
-        if high_enough_contrast(default, bg, contrast) {
-            default
-        } else {
-            pick_best_foreground_color(
-                bg,
-                blended_colors::neutral_2(appearance.theme()),
-                blended_colors::neutral_6(appearance.theme()),
-                contrast,
-            )
-        }
-    }
-}
-
-impl ActionButtonTheme for AgentFooterButtonTheme {
-    fn background(&self, hovered: bool, appearance: &Appearance) -> Option<ThemeFill> {
-        if hovered {
-            Some(internal_colors::fg_overlay_2(appearance.theme()))
-        } else {
-            None
-        }
-    }
-
-    fn border(&self, appearance: &Appearance) -> Option<ColorU> {
-        let color = appearance.theme().outline().into_solid();
-        if let Some(bg) = self.inferred_alt_screen_bg() {
-            return Some(Self::contrast_adjusted_color(
-                bg,
-                color,
-                MinimumAllowedContrast::NonText,
-                appearance,
-            ));
-        }
-        Some(color)
-    }
-
-    fn text_color(
-        &self,
-        _hovered: bool,
-        _background: Option<ThemeFill>,
-        appearance: &Appearance,
-    ) -> ColorU {
-        let color = appearance
-            .theme()
-            .sub_text_color(appearance.theme().surface_1())
-            .into_solid();
-
-        // If rendered in the alt screen, the footer is rendered with the inferred background color
-        // of the alt screen output grid (if there is one). In such cases, we have to ensure that
-        // the text within the footer is high-contrast enough to be legible, since the background
-        // color can essentially be anything.
-        if let Some(bg) = self.inferred_alt_screen_bg() {
-            return Self::contrast_adjusted_color(
-                bg,
-                color,
-                MinimumAllowedContrast::Text,
-                appearance,
-            );
-        }
-        color
     }
 }
