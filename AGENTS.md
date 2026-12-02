@@ -3,6 +3,7 @@
 ## Product scope
 
 - Keep terminal sessions, shell integration, blocks, command history, tabs, panes, session restoration, themes, keybindings, tab configs, and third-party CLI-agent integration working.
+- Shell integration applies to shells Warper starts for windows, tabs, and panes. Subshell, SSH, and container Warpify integration, remote installation flows, and built-in SSH uploads are removed under [WARPER-019](specs/WARPER-019/PRODUCT.md). Commands entering those environments run as ordinary terminal programs.
 - Built-in file editing, the file explorer, notebooks, repository file search, workflows, environment collections, and launch configs are removed under [WARPER-017](specs/WARPER-017/PRODUCT.md). Preserve tab configs, their worktree helpers, and external file opening.
 - Built-in AI, model providers, MCP management, agent orchestration, and the diff review viewer/editor are removed. Git diff statistics remain passive terminal metadata.
 - Accounts, billing, hosted Warp Drive, teams, session sharing, Oz, telemetry uploads, hosted crash reporting, Warp autoupdate, and remote feature-flag fetching are removed.
