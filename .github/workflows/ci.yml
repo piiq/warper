@@ -17,7 +17,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   NEXTEST_PROFILE: ci
-  WORKSPACE_TEST_ARGS: --workspace --locked --exclude command-signatures-v2
+  WORKSPACE_TEST_ARGS: --workspace --locked
   # Include only as much debug info as is necessary to see backtraces
   # in test failures.  This should speed up compilation somewhat and
   # reduces the size of built artifacts (which addresses issues with
@@ -75,19 +75,16 @@ jobs:
             name: "MacOS"
             runner: macos-latest
             is_self_hosted: false
-            extra_test_args: ""
 
           - os: "linux"
             name: "Linux"
             runner: ubuntu-latest
             is_self_hosted: false
-            extra_test_args: ""
 
           - os: "windows"
             name: "Windows"
             runner: windows-latest
             is_self_hosted: false
-            extra_test_args: "--exclude command-signatures-v2 --exclude warp_js"
     runs-on: ${{ matrix.runner }}
     needs: params
     steps:
@@ -164,7 +161,7 @@ jobs:
 
       - name: Install cargo nextest
         if: ${{ matrix.is_self_hosted == false }}
-        uses: taiki-e/install-action@9a29ce630c67077a359246f3e4f84941e05f28b5 # v1
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: nextest
 
@@ -176,7 +173,7 @@ jobs:
           apt: vim
 
       - name: Compile tests
-        run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} ${{ matrix.extra_test_args }} --no-run
+        run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} --no-run
         env:
           # Authenticate public dependency downloads against GitHub API rate limits.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -186,7 +183,7 @@ jobs:
         # that we don't bother running these first tests if test compilation
         # fails).
         if: success()
-        run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} ${{ matrix.extra_test_args }} -E "not package(integration)"
+        run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} -E "not package(integration)"
         env:
           # Unit tests may end up spawning a shell, but shouldn't care which
           # shell it is.  We'll use zsh, as it has the shortest bootstrap times
@@ -196,9 +193,13 @@ jobs:
       - name: Run shell-agnostic integration tests
         # Run this step even if a previous test step fails
         if: matrix.os != 'windows' && (success() || failure())
-        uses: coactions/setup-xvfb@b6b4fcfb9f5a895edadc3bc76318fae0ac17c8b3 # v1
-        with:
-          run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} ${{ matrix.extra_test_args }} -E "package(integration) and not test(shell_integration_tests)"
+        shell: bash
+        run: |
+          display=()
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            display=(xvfb-run --auto-servernum)
+          fi
+          "${display[@]}" cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} -E "package(integration) and not test(shell_integration_tests)"
         env:
           # We run shell-agnostic tests against zsh, as it has the shortest
           # bootstrap times and tends to be the most reliable.
@@ -207,9 +208,13 @@ jobs:
       - name: Run shell integration tests against default version of bash
         # Run this step even if a previous test step fails
         if: matrix.os != 'windows' && (success() || failure())
-        uses: coactions/setup-xvfb@b6b4fcfb9f5a895edadc3bc76318fae0ac17c8b3 # v1
-        with:
-          run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} ${{ matrix.extra_test_args }} -E "package(integration) and test(shell_integration_tests)"
+        shell: bash
+        run: |
+          display=()
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            display=(xvfb-run --auto-servernum)
+          fi
+          "${display[@]}" cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} -E "package(integration) and test(shell_integration_tests)"
         env:
           WARP_SHELL_PATH: ${{ steps.echo_shells_unix.outputs.default_bash_path }}
 
@@ -219,36 +224,47 @@ jobs:
         # was released in 2007. Most Linux distros ship with a relatively
         # new (version 5.0+) version of Bash.
         if: (success() || failure()) && runner.os == 'macos'
-        uses: coactions/setup-xvfb@b6b4fcfb9f5a895edadc3bc76318fae0ac17c8b3 # v1
-        with:
-          run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} ${{ matrix.extra_test_args }} -E "package(integration) and test(shell_integration_tests)"
+        shell: bash
+        run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} -E "package(integration) and test(shell_integration_tests)"
         env:
           WARP_SHELL_PATH: ${{ steps.echo_shells_unix.outputs.latest_bash_path }}
 
       - name: Run shell integration tests against fish
         # Run this step even if a previous test step fails
         if: matrix.os != 'windows' && (success() || failure())
-        uses: coactions/setup-xvfb@b6b4fcfb9f5a895edadc3bc76318fae0ac17c8b3 # v1
-        with:
-          run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} ${{ matrix.extra_test_args }} -E "package(integration) and test(shell_integration_tests)"
+        shell: bash
+        run: |
+          display=()
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            display=(xvfb-run --auto-servernum)
+          fi
+          "${display[@]}" cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} -E "package(integration) and test(shell_integration_tests)"
         env:
           WARP_SHELL_PATH: ${{ steps.echo_shells_unix.outputs.fish_path }}
 
       - name: Run shell integration tests against zsh
         # Run this step even if a previous test step fails
         if: matrix.os != 'windows' && (success() || failure())
-        uses: coactions/setup-xvfb@b6b4fcfb9f5a895edadc3bc76318fae0ac17c8b3 # v1
-        with:
-          run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} ${{ matrix.extra_test_args }} -E "package(integration) and test(shell_integration_tests)"
+        shell: bash
+        run: |
+          display=()
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            display=(xvfb-run --auto-servernum)
+          fi
+          "${display[@]}" cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} -E "package(integration) and test(shell_integration_tests)"
         env:
           WARP_SHELL_PATH: ${{ steps.echo_shells_unix.outputs.zsh_path }}
 
       - name: Run shell integration tests against powershell
         # Run this step even if a previous test step fails
         if: matrix.os != 'windows' && (success() || failure())
-        uses: coactions/setup-xvfb@b6b4fcfb9f5a895edadc3bc76318fae0ac17c8b3 # v1
-        with:
-          run: cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} ${{ matrix.extra_test_args }} -E "package(integration) and test(shell_integration_tests)"
+        shell: bash
+        run: |
+          display=()
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            display=(xvfb-run --auto-servernum)
+          fi
+          "${display[@]}" cargo nextest run ${{ env.WORKSPACE_TEST_ARGS }} -E "package(integration) and test(shell_integration_tests)"
         env:
           WARP_SHELL_PATH: ${{ steps.echo_shells_unix.outputs.powershell_path }}
 
@@ -257,17 +273,7 @@ jobs:
       - name: Run doc tests
         # Run this step even if a previous test step fails
         if: success() || failure()
-        run: cargo test ${{ env.WORKSPACE_TEST_ARGS }} ${{ matrix.extra_test_args }} --doc
-
-        # Run warp_completer tests with the "v2" (completions-on-js) flag enabled. We do this to
-        # ensure that the v2 completions implementation doesn't regress/rot while it's development
-        # is paused.
-      - name: Run completions-on-js tests
-        # Run this step even if a previous test step fails
-        if: matrix.os != 'windows' && (success() || failure())
-        uses: coactions/setup-xvfb@b6b4fcfb9f5a895edadc3bc76318fae0ac17c8b3 # v1
-        with:
-          run: cargo nextest run --locked -p warp_completer --features v2
+        run: cargo test ${{ env.WORKSPACE_TEST_ARGS }} --doc
 
     # This is longer than we like and temporary until we speed up integration tests
     # The maximum timeout for the entire job is 6 hours:
@@ -312,21 +318,18 @@ jobs:
             runner: macos-latest
             is_self_hosted: false
             null_device: "/dev/null"
-            clippy_excludes: "--exclude warp_completer"
 
           - os: "linux"
             name: "Linux"
             runner: ubuntu-latest
             is_self_hosted: false
             null_device: "/dev/null"
-            clippy_excludes: "--exclude warp_completer"
 
           - os: "windows"
             name: "Windows"
             runner: windows-latest
             is_self_hosted: false
             null_device: "NUL"
-            clippy_excludes: "--exclude warp_js --exclude command-signatures-v2"
     runs-on: ${{ matrix.runner }}
     needs: params
     steps:
@@ -347,17 +350,7 @@ jobs:
       - name: Run cargo clippy
         shell: bash
         run: |
-          set -e
-          # On Windows, omit --all-features because pprof and related profiling features don't compile.
-          if [ "${{ matrix.os }}" = "windows" ]; then
-            cargo clippy --locked --workspace ${{ matrix.clippy_excludes }} --all-targets --tests -- -D warnings
-          else
-            # TODO(vorporeal): Re-enable the `all-features` flag once we've fixed things.
-            cargo clippy --locked --workspace ${{ matrix.clippy_excludes }} --all-targets --tests -- -D warnings
-            # Run clippy on warp_completer with default, rather than all features enabled, because there is
-            # feature-gated logic for the WIP completions-on-js implementation.
-            cargo clippy --locked -p warp_completer --all-targets --tests -- -D warnings
-          fi
+          cargo clippy --locked --workspace --all-targets --tests -- -D warnings
         env:
           # Authenticate public dependency downloads against GitHub API rate limits.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
