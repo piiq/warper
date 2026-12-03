@@ -1,16 +1,15 @@
 #
 # Prepares bundled resources for distribution on Windows.
 #
-# This script copies resources that should be bundled with Warp into a
-# destination directory. It is used by the Windows build script.
+# Generates version metadata, third-party license attribution, and the settings
+# schema. It is used by the Windows build script.
 #
 # Usage:
 #   prepare_bundled_resources.ps1 <destination_directory>
 #
 # Arguments:
 #   destination_directory: The directory where resources should be installed.
-#                          Resources will be copied to subdirectories within
-#                          this path (e.g., $DEST_DIR\skills).
+#                          Generated files are written within this directory.
 
 Param(
     [Parameter(Mandatory = $true)]
@@ -27,30 +26,9 @@ $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Get-Item "$ScriptDir\..\.." | Select-Object -ExpandProperty FullName)
-$ResourcesSource = Join-Path $RepoRoot 'resources'
-
-# Validate that the source resources directory exists
-if (-Not (Test-Path $ResourcesSource -PathType Container)) {
-    Write-Error "Resources directory not found at $ResourcesSource"
-    exit 1
-}
-
 # Create the destination directory if it doesn't exist
 if (-Not (Test-Path $DestinationDir)) {
     New-Item -ItemType Directory -Path $DestinationDir -Force | Out-Null
-}
-
-# Copy bundled resources
-$BundledSource = Join-Path $ResourcesSource 'bundled'
-if (Test-Path $BundledSource -PathType Container) {
-    $BundledDestination = Join-Path $DestinationDir 'bundled'
-    Write-Output "Copying bundled resources to $BundledDestination"
-    if (Test-Path $BundledDestination -PathType Container) {
-        Remove-Item -Path $BundledDestination -Recurse -Force
-    }
-    Copy-Item -Path $BundledSource -Destination $BundledDestination -Recurse -Force
-} else {
-    Write-Warning "No bundled directory found at $BundledSource"
 }
 
 if ($env:GIT_RELEASE_TAG) {
@@ -87,7 +65,7 @@ $AdditionalLicenses += @(
 
 $LicensesOutput = Join-Path $DestinationDir 'THIRD_PARTY_LICENSES.txt'
 Write-Output "Generating third-party licenses at $LicensesOutput"
-cargo about generate --workspace --manifest-path "$RepoRoot\Cargo.toml" -c "$RepoRoot\about.toml" -o "$LicensesOutput" "$RepoRoot\about.hbs"
+cargo about generate --locked --fail --workspace --manifest-path "$RepoRoot\Cargo.toml" -c "$RepoRoot\about.toml" -o "$LicensesOutput" "$RepoRoot\about.hbs"
 if (-Not $?) {
     Write-Error 'Failed to generate third-party licenses'
     exit 1

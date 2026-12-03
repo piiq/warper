@@ -65,12 +65,11 @@ jobs:
           is_self_hosted: false
           install_release_deps: true
 
-      - name: Install packaging tools
+      - name: Install cargo-bundle
         shell: bash
         run: |
           set -euo pipefail
           ./script/install_cargo_bundle
-          brew install create-dmg
 
       - name: Build app and DMG
         env:

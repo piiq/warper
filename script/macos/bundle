@@ -16,7 +16,7 @@
 # 3) Codesign the built artifact using the keychain.
 #
 # Additionally, for an app, we create a dmg:
-# 4) Create the dmg using `hdiutil create`.
+# 4) Create the dmg using `diskutil image`.
 # 5) Codesign our dmg using the keychain.
 # 6) Upload the app to Apple for it to be notarized - this is async, and we
 #    poll until it is done.
@@ -103,11 +103,7 @@ cleanup_dmg_files() {
         find "$target_dir" -name "*.dmg" -type f -delete
         find "$target_dir" -name "rw.*.dmg" -type f -delete
     fi
-    # Also check if any volumes are mounted and unmount them
-    hdiutil info | grep "/Volumes/Warper.*" | awk '{print $1}' | while read -r disk; do
-        echo "Unmounting disk image: $disk"
-        hdiutil detach "$disk" -force || true
-    done
+
 }
 
 # Clean up the temporary codesigning keychain.
@@ -441,8 +437,8 @@ fi
 
 # First clean up and prep the outdir
 mkdir -p "$OUT_DIR"
-rm -R "$OUT_DIR/$WARP_APP_NAME.app" || echo "No old app to remove"
-rm -R "$OUT_DIR/$FINAL_DMG_NAME" || echo "No old dmg to remove"
+rm -rf "$OUT_DIR/$WARP_APP_NAME.app"
+rm -f "$OUT_DIR/$FINAL_DMG_NAME"
 
 ###########################
 ## Step 1: Build the app ##
@@ -758,38 +754,76 @@ fi
 ########################
 
 if [[ "$ARTIFACT" = app ]]; then
-  function create_warp_dmg() {
-    echo "Creating $DMG_DIR/$DMG_NAME..."
-    rm "$DMG_DIR/$DMG_NAME" || true
+  create_warp_dmg() (
+    set -euo pipefail
+
     local source_folder="$1"
+    local work_dir
+    work_dir="$(mktemp -d "${TMPDIR:-/tmp}/warper-dmg.XXXXXX")"
+    local mount_dir="$work_dir/mount"
+    local writable_image="$work_dir/Warper.dmg"
+    local mounted=false
 
-    local args=(
-      --volname "$WARP_APP_NAME"
-      # For --no-internet-enable, see https://github.com/create-dmg/create-dmg/issues/179
-      --no-internet-enable
-      --background app/assets/resources/mac/warper_install_image.png
-      --icon-size 128
-      --window-size 700 500
-      --format UDZO
-      --app-drop-link 550 250
-      --icon "$WARP_APP_NAME.app" 150 250
-      # macOS 26.4 Beta has issues with mounting HFS+ DMGs, so we're using APFS instead.
-      # APFS has been supported as a DMG filesystem since macOS 10.13, and we target 10.14
-      # as our minimum version.
-      #
-      # See: https://developer.apple.com/documentation/macos-release-notes/macos-26_4-release-notes#External-Media
-      --filesystem APFS
-    )
+    cleanup_image() {
+      if [[ "$mounted" == true ]]; then
+        diskutil eject "$mount_dir" || return
+      fi
+      rm -rf "$work_dir"
+    }
+    trap cleanup_image EXIT
 
-    # CI packages do not need Finder window layout customization.
-    if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-      args+=(--skip-jenkins)
+    # Leave space for APFS metadata and the installer background.
+    local size_mb
+    size_mb="$(du -sm "$source_folder/$WARP_APP_NAME.app" | awk '{print $1}')"
+    size_mb=$((size_mb + 64))
+
+    echo "Creating writable installer image..."
+    diskutil image create blank -format RAW -size "${size_mb}m" \
+      -volumeName "$WARP_APP_NAME" "$writable_image"
+    diskutil image attach -nobrowse -mountPoint "$mount_dir" "$writable_image"
+    mounted=true
+
+    ditto "$source_folder/$WARP_APP_NAME.app" "$mount_dir/$WARP_APP_NAME.app"
+    mkdir "$mount_dir/.background"
+    cp "$WORKSPACE_ROOT_DIR/app/assets/resources/mac/warper_install_image.png" "$mount_dir/.background/"
+    ln -s /Applications "$mount_dir/Applications"
+
+    # CI runs without Finder; local builds retain the installer window layout.
+    if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
+      osascript - "$mount_dir" "$WARP_APP_NAME" <<'APPLESCRIPT'
+on run argv
+  set mountPath to item 1 of argv
+  set appName to (item 2 of argv) & ".app"
+  tell application "Finder"
+    set installerFolder to POSIX file mountPath as alias
+    open installerFolder
+    set installerWindow to container window of installerFolder
+    set current view of installerWindow to icon view
+    set toolbar visible of installerWindow to false
+    set statusbar visible of installerWindow to false
+    set bounds of installerWindow to {400, 100, 1100, 600}
+    set viewOptions to icon view options of installerWindow
+    set arrangement of viewOptions to not arranged
+    set icon size of viewOptions to 128
+    set text size of viewOptions to 16
+    set background picture of viewOptions to file ".background:warper_install_image.png" of installerFolder
+    set position of item appName of installerFolder to {150, 250}
+    set position of item "Applications" of installerFolder to {550, 250}
+    update installerFolder without registering applications
+    delay 2
+    close installerWindow
+  end tell
+end run
+APPLESCRIPT
+      test -s "$mount_dir/.DS_Store"
     fi
 
-    args+=("$DMG_DIR/$DMG_NAME" "$source_folder")
+    diskutil eject "$mount_dir"
+    mounted=false
 
-    create-dmg "${args[@]}"
-  }
+    echo "Compressing installer image..."
+    diskutil image create from -format UDZO "$writable_image" "$DMG_DIR/$DMG_NAME"
+  )
 
   # If we're codesigning, stage the signed app and use that to create the DMG.
   # Otherwise, create a DMG from the bundle dir directly.
