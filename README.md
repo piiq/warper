@@ -95,6 +95,14 @@ On macOS, `./script/run` produces `target/debug/bundle/osx/Warper.app`. Developm
 
 ---
 
+## CI
+
+CI and CodeQL validate pull requests targeting `master`. Merging a pull request does not trigger a second validation run. Direct pushes to `master` do not trigger validation.
+
+Run the Warper CI workflow manually for full OS tests. CodeQL also scans `master` weekly and supports manual runs. Dependency caches from a pull request are reusable by later updates to that same pull request.
+
+---
+
 ## Releases
 
 Pushing a `warper-vX.Y.Z` tag runs the macOS release workflow. The tag must match the version in `app/Cargo.toml`, with `Cargo.lock` updated in the same commit.
