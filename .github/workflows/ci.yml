@@ -1,6 +1,4 @@
 on:
-  push:
-    branches: [master]
   pull_request:
     branches:
       - 'master'
@@ -385,9 +383,8 @@ jobs:
       
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          # Only cache runs on the master branch (caches on feature branches
-          # are not reusable).
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          # PR caches are reusable by later updates to the same PR.
+          save-if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/master' }}
 
       - name: Install cargo-binstall
         uses: cargo-bins/cargo-binstall@dc19f1e48450eefe5a29b8da6c6b00a87d730b37 # v1.18.1
