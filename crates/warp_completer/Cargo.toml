@@ -12,7 +12,6 @@ async-recursion.workspace = true
 async-trait.workspace = true
 anyhow.workspace = true
 bincode.workspace = true
-cfg-if.workspace = true
 clap.workspace = true
 derive-new = "0.5.8"
 dirs.workspace = true
@@ -32,12 +31,10 @@ string-offset.workspace = true
 thiserror.workspace = true
 warp_cli.workspace = true
 warp_core.workspace = true
-warp_js = { workspace = true, optional = true }
 warpui.workspace = true
 warp_util.workspace = true
 typed-path.workspace = true
 command = { path = "../command" }
-rquickjs = { workspace = true, optional = true }
 warp-command-signatures = { workspace = true, features = ["embed-signatures"] }
 
 [dev-dependencies]
@@ -47,7 +44,5 @@ command = { path = "../command", features = ["test-util"] }
 warp_completer = { path = ".", features = ["test-util"] }
 
 [features]
-# Enables the completions-on-js implementation of the completion engine.
-v2 = ["dep:warp_js", "dep:rquickjs"]
 # Enables utilities for testing.
-test-util = ["warp_js?/test-util"]
+test-util = []

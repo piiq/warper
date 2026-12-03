@@ -1,10 +1,7 @@
-#[cfg_attr(feature = "v2", path = "v2.rs")]
-#[cfg_attr(not(feature = "v2"), path = "legacy.rs")]
-mod imp;
-use imp::*;
+mod signature;
+use signature::*;
 
-#[cfg(not(feature = "v2"))]
-pub use imp::SignatureAtTokenIndex;
+pub use signature::SignatureAtTokenIndex;
 
 mod errors;
 pub use errors::{ArgumentError, ParseError, ParseErrorReason};

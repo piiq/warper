@@ -1,6 +1,3 @@
-#[cfg(feature = "completions_v2")]
-mod js;
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::path::Path;
@@ -18,9 +15,6 @@ use warp_completer::completer::{
 use warp_completer::signatures::CommandRegistry;
 use warp_core::features::FeatureFlag;
 use warp_util::path::{EscapeChar, ShellFamily};
-use warpui::AppContext;
-#[cfg(feature = "completions_v2")]
-use warpui::SingletonEntity;
 
 use crate::safe_warn;
 use crate::terminal::model::session::{ExecuteCommandOptions, Session, SessionType};
@@ -42,9 +36,6 @@ pub struct SessionContext {
     pub session: Arc<Session>,
     command_registry: Arc<CommandRegistry>,
     pub current_working_directory: TypedPathBuf,
-
-    #[cfg(feature = "completions_v2")]
-    js_ctx: Option<js::SessionJsExecutionContext>,
 
     cached_directory_entries: dashmap::DashMap<TypedPathBuf, Arc<Vec<EngineDirEntry>>>,
 }
@@ -305,13 +296,6 @@ impl CompletionContext for SessionContext {
         Some(self.session.shell().supports_autocd())
     }
 
-    #[cfg(feature = "completions_v2")]
-    fn js_context(&self) -> Option<&dyn warp_completer::completer::JsExecutionContext> {
-        self.js_ctx
-            .as_ref()
-            .map(|ctx| -> &dyn warp_completer::completer::JsExecutionContext { ctx })
-    }
-
     fn shell_family(&self) -> Option<ShellFamily> {
         Some(self.session.shell_family())
     }
@@ -322,30 +306,12 @@ impl SessionContext {
         session: impl Into<Arc<Session>>,
         command_registry: Arc<CommandRegistry>,
         current_working_directory: TypedPathBuf,
-        #[allow(unused_variables)] ctx: &AppContext,
     ) -> Self {
-        cfg_if::cfg_if! {
-            if #[cfg(feature = "completions_v2")] {
-                use crate::plugin::{PluginHost, service::CallJsFunctionService};
-
-                let js_function_caller = PluginHost::handle(ctx)
-                    .as_ref(ctx)
-                    .plugin_service_caller::<CallJsFunctionService>();
-                Self {
-                    session: session.into(),
-                    command_registry,
-                    current_working_directory,
-                    js_ctx: js_function_caller.map(js::SessionJsExecutionContext::new),
-                    cached_directory_entries: Default::default(),
-                }
-            } else {
-                Self {
-                    session: session.into(),
-                    command_registry,
-                    current_working_directory,
-                    cached_directory_entries: Default::default(),
-                }
-            }
+        Self {
+            session: session.into(),
+            command_registry,
+            current_working_directory,
+            cached_directory_entries: Default::default(),
         }
     }
 }

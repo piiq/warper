@@ -2,16 +2,15 @@
 #
 # Prepares bundled resources for distribution.
 #
-# This script copies resources that should be bundled with Warp into a
-# destination directory. It is used by macOS and Linux build scripts.
+# Generates version metadata, third-party license attribution, and the settings
+# schema. It is used by macOS and Linux build scripts.
 #
 # Usage:
 #   prepare_bundled_resources <destination_directory> [channel] [cargo_profile]
 #
 # Arguments:
 #   destination_directory:  The directory where resources should be installed.
-#                           Resources will be copied to subdirectories within
-#                           this path (e.g., $DEST_DIR/skills).
+#                           Generated files are written within this directory.
 #   channel:                (Optional) Release channel, passed through to
 #                           generated metadata such as the settings schema.
 #   cargo_profile:          (Optional) Cargo build profile to use when
@@ -36,25 +35,8 @@ CHANNEL="${2:-}"
 CARGO_PROFILE="${3:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-RESOURCES_SRC="$REPO_ROOT/resources"
-
-# Validate that the source resources directory exists
-if [ ! -d "$RESOURCES_SRC" ]; then
-  echo "Error: Resources directory not found at $RESOURCES_SRC" >&2
-  exit 1
-fi
-
 # Create the destination directory if it doesn't exist
 mkdir -p "$DEST_DIR"
-
-# Copy bundled resources
-if [ -d "$RESOURCES_SRC/bundled" ]; then
-  echo "Copying bundled resources to $DEST_DIR/bundled"
-  rm -rf "$DEST_DIR/bundled"
-  cp -R "$RESOURCES_SRC/bundled" "$DEST_DIR/bundled"
-else
-  echo "Warning: No bundled directory found at $RESOURCES_SRC/bundled" >&2
-fi
 
 if [ -n "$GIT_RELEASE_TAG" ]; then
   VERSION_METADATA_DIR="$DEST_DIR/bundled/metadata"
@@ -83,7 +65,7 @@ ADDITIONAL_LICENSES=(
 if [ -z "$NO_LICENSES" ]; then
   LICENSES_OUTPUT="$DEST_DIR/THIRD_PARTY_LICENSES.txt"
   echo "Generating third-party licenses at $LICENSES_OUTPUT"
-  cargo about generate \
+  cargo about generate --locked --fail \
       --workspace \
       --manifest-path "$REPO_ROOT/Cargo.toml" \
       -c "$REPO_ROOT/about.toml" \

@@ -1,5 +1,3 @@
-//! Contains the legacy implementation of argument suggestion generation that depends on the legacy
-//! command signature struct (`warp_command_signatures::Signature`).
 use std::{borrow::Cow, collections::HashMap};
 
 use itertools::Itertools;

@@ -25,7 +25,12 @@ ICON_BUNDLE_PATH="$REPO_ROOT/app/channels/$CHANNEL/icon/AppIcon.icon"
 # Only compile if the .icon bundle exists for this channel.
 if [[ ! -d "$ICON_BUNDLE_PATH" ]]; then
     if [[ "$CHANNEL" = "oss" ]]; then
-        echo "Warning: no .icon bundle found for $CHANNEL channel at $ICON_BUNDLE_PATH; skipping adaptive icon compilation." >&2
+        STATIC_ICON_NAME="$(plutil -extract CFBundleIconFile raw -o - "$APP_BUNDLE_PATH/Contents/Info.plist")"
+        if [[ ! -s "$APP_BUNDLE_PATH/Contents/Resources/$STATIC_ICON_NAME" ]]; then
+            echo "Error: bundled static app icon not found: $STATIC_ICON_NAME" >&2
+            exit 1
+        fi
+        echo "Using bundled static app icon: $STATIC_ICON_NAME"
         exit 0
     fi
     echo "Error: .icon bundle not found at $ICON_BUNDLE_PATH" >&2

@@ -111,17 +111,6 @@ runs:
           exit 1
         fi
 
-    - name: Install Node
-      uses: actions/setup-node@3235b876344d2a9aa001b8d1453c930bba69e610 # v3.9.1
-      with:
-        node-version: 20.9.0
-
-    - name: Enable Corepack
-      # Enables NodeJS's Corepack tool, which is necessary to use the right version of `yarn` to
-      # build TS command signatures.
-      shell: bash
-      run: corepack enable
-
     - name: Install protoc for generating rust bindings of protobuf APIs
       id: install_protoc
       if: ${{ inputs.target_os != 'linux' }}

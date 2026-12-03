@@ -524,7 +524,6 @@ impl CompleterData {
                 current_session,
                 self.command_registry.clone(),
                 current_working_directory,
-                app,
             )
         })
     }
@@ -3616,7 +3615,6 @@ impl Input {
                         current_session,
                         CommandRegistry::global_instance(),
                         current_working_directory,
-                        ctx,
                     )
                 })
             })
