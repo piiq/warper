@@ -13,7 +13,6 @@ test = false
 
 [dependencies]
 anyhow = "1.0"
-app-installation-detection.workspace = true
 backtrace.workspace = true
 cfg-if.workspace = true
 chrono.workspace = true

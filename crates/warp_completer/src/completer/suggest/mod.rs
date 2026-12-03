@@ -1,12 +1,10 @@
 pub mod alias;
-#[cfg_attr(feature = "v2", path = "v2.rs")]
-#[cfg_attr(not(feature = "v2"), path = "legacy.rs")]
-mod imp;
 mod priority;
+mod signature;
 use alias::{expand_command_aliases, AliasExpansionResult};
 pub use priority::Priority;
 
-use imp::*;
+use signature::*;
 use warp_core::ui::theme::AnsiColorIdentifier;
 
 use std::cmp::Ordering;
@@ -488,7 +486,7 @@ pub struct CompleterOptions {
     /// The match strategy that should be used to filter suggestions.
     pub match_strategy: MatchStrategy,
 
-    /// The fallback strategy used to generate completion suggestions when no `CommandSignature`
+    /// The fallback strategy used to generate completion suggestions when no command signature
     /// exists for the command.
     pub fallback_strategy: CompletionsFallbackStrategy,
 

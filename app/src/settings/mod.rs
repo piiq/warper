@@ -1,7 +1,6 @@
 mod accessibility;
 mod alias_expansion;
 pub mod app_icon;
-pub mod app_installation_detection;
 mod block_visibility;
 mod changelog;
 pub mod cli_agents;
