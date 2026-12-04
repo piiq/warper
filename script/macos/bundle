@@ -780,6 +780,7 @@ if [[ "$ARTIFACT" = app ]]; then
     echo "Creating writable installer image..."
     diskutil image create blank -format RAW -size "${size_mb}m" \
       -volumeName "$WARP_APP_NAME" "$writable_image"
+    mkdir "$mount_dir"
     diskutil image attach -nobrowse -mountPoint "$mount_dir" "$writable_image"
     mounted=true
 
