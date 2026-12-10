@@ -58,6 +58,10 @@ Run `test_native_zsh_pending_completions_user_configuration` to verify Escape ag
 
 For large completion lists, run `test_native_zsh_large_list_user_configuration`. Check the actual confirmation question, both y/n responses, the unchanged command after declining, multiple columns, arrow navigation, and scrolling the final candidate into view. Capture the native Zsh prompt and listing as a visual reference. Check that two-match menus fit their contents in one column and that `ls -` lists option descriptions vertically after confirmation; compare the description text with plain Zsh.
 
+## Release environments
+
+Keep development and production environments separate. Publish CI-built and verified release artifacts from a clean tagged checkout after validation CI passes. Never substitute local builds or bypass blocked CI.
+
 ## Specs and collaboration
 
 - Create specs or design documents when the user requests or approves them.
