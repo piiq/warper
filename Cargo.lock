@@ -9189,7 +9189,7 @@ dependencies = [
 
 [[package]]
 name = "warp"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -9417,7 +9417,7 @@ dependencies = [
 
 [[package]]
 name = "warp_completer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-recursion",
