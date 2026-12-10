@@ -1,4 +1,5 @@
 use hex;
+use warp_completer::completer::MatchedSuggestion;
 use warp_core::command::ExitCode;
 use warpui::color::ColorU;
 
@@ -42,9 +43,24 @@ struct MockHandler {
     d_proto_hooks: Vec<DProtoHook>,
     pluggable_notifications: Vec<(Option<String>, String)>,
     registered_session_ids: HashSet<SessionId>,
+    completion_batches_started: usize,
+    completion_batches_finished: usize,
+    completions: Vec<ShellCompletion>,
 }
 
 impl Handler for MockHandler {
+    fn start_completions_output(&mut self) {
+        self.completion_batches_started += 1;
+    }
+
+    fn end_completions_output(&mut self) {
+        self.completion_batches_finished += 1;
+    }
+
+    fn on_completion_result_received(&mut self, result: ShellCompletion) {
+        self.completions.push(result);
+    }
+
     fn is_registered_session(&self, session_id: SessionId) -> bool {
         self.registered_session_ids.contains(&session_id)
     }
@@ -252,6 +268,9 @@ impl Default for MockHandler {
             d_proto_hooks: Vec::new(),
             pluggable_notifications: Vec::new(),
             registered_session_ids: HashSet::new(),
+            completion_batches_started: 0,
+            completion_batches_finished: 0,
+            completions: Vec::new(),
         }
     }
 }
@@ -844,4 +863,56 @@ fn tmux_pane_writer_returns_original_byte_count() {
     let output_str = String::from_utf8(output).unwrap();
     assert!(output_str.starts_with("send-keys -Ht %42"));
     assert!(output_str.ends_with('\n'));
+}
+
+#[test]
+fn native_completion_batch_preserves_buffers_and_display_text() {
+    let prefix = hex::encode("3\0ls \0");
+    let candidates = hex::encode(concat!(
+        "5\0ls -a\0-a -- all entries\0",
+        "5\0ls -l\0-l -- long listing\0"
+    ));
+    let bytes = format!("\x1b]9280;A;incrementally_typed\x07\x1b]9280;F;{prefix};1;2;2;0;1\x07\x1b]9280;E;{candidates}\x07\x1b]9280;B\x07");
+    let (_, mut handler) = parse_bytes(bytes.as_bytes());
+    assert_eq!(handler.completion_batches_started, 1);
+    assert_eq!(handler.completion_batches_finished, 1);
+    assert_eq!(handler.completions.len(), 3);
+    let info = handler.completions.remove(0).list_info().unwrap();
+    assert_eq!(
+        info,
+        NativeCompletionListInfo {
+            requires_confirmation: true,
+            matches: 2,
+            lines: 2,
+            rows_first: false,
+            single_column: true,
+        }
+    );
+    let candidates: Vec<MatchedSuggestion> =
+        handler.completions.into_iter().map(Into::into).collect();
+    assert_eq!(candidates[0].replacement(), "ls -a");
+    assert_eq!(
+        candidates[0].suggestion.display.as_str(),
+        "-a -- all entries"
+    );
+    assert_eq!(candidates[0].suggestion.cursor_offset, Some(5));
+    assert_eq!(candidates[1].replacement(), "ls -l");
+}
+
+#[test]
+fn native_completion_metadata_requires_all_fields_and_boolean_flags() {
+    let prefix = hex::encode("3\0ls \0");
+    for metadata in ["1;2;2;0", "2;2;2;0;1", "1;2;2;0;2"] {
+        let (_, handler) = parse_bytes(format!("\x1b]9280;F;{prefix};{metadata}\x07").as_bytes());
+        assert_eq!(handler.completions.len(), 0, "{metadata}");
+    }
+}
+
+#[test]
+fn removed_raw_completion_messages_do_not_produce_results() {
+    let (_, handler) = parse_bytes(
+        b"\x1b]9280;A;raw\x07\x1b]9280;C;old-result\x07\x1b]9280;D?description;old-help\x07",
+    );
+    assert_eq!(handler.completion_batches_started, 0);
+    assert_eq!(handler.completions.len(), 0);
 }

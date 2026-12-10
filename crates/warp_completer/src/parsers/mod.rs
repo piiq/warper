@@ -12,7 +12,7 @@ use derive_new::new;
 use itertools::Itertools;
 use lazy_static::lazy_static;
 use regex::Regex;
-use warp_command_signatures::Argument;
+use warp_completion_metadata::Argument;
 
 use crate::signatures::CommandRegistry;
 use crate::{

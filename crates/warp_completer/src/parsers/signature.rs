@@ -1,5 +1,5 @@
 use itertools::Itertools;
-use warp_command_signatures::{DynamicCompletionData, IsArgumentOptional, Opt, Signature};
+use warp_completion_metadata::{DynamicCompletionData, IsArgumentOptional, Opt, Signature};
 
 use crate::{
     completer::TopLevelCommandCaseSensitivity,

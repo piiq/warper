@@ -30,6 +30,8 @@ fn match_type_for_case_insensitive(partial: &str, from: &str) -> Option<Match> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatchStrategy {
+    /// The shell has already matched and ordered these candidates.
+    Shell,
     /// Yields only case-sensitive matches, otherwise yields None.
     CaseSensitive,
     /// Yields both case-sensitive and case-insensitive matches, otherwise yields None.
@@ -50,6 +52,9 @@ impl MatchStrategy {
         use Match::*;
 
         match self {
+            MatchStrategy::Shell => Some(Prefix {
+                is_case_sensitive: false,
+            }),
             MatchStrategy::CaseSensitive => {
                 if from == partial {
                     Some(Exact {

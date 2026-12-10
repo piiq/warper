@@ -1,12 +1,15 @@
+mod native;
+pub use native::NativeCompletionGridLayout;
+
 use async_channel::Sender;
 use fuzzy_match::match_indices;
 use itertools::Itertools;
 use pathfinder_geometry::vector::vec2f;
 use std::{cmp, ops::Range, vec};
-use warp_command_signatures::IconType;
 use warp_completer::completer::{
     MatchType, PathSeparators, Suggestion, SuggestionResults, SuggestionType,
 };
+use warp_completion_metadata::IconType;
 use warp_core::features::FeatureFlag;
 use warpui::elements::{
     ChildAnchor, DispatchEventResult, Expanded, Hoverable, MouseStateHandle, ParentAnchor,
@@ -31,6 +34,9 @@ use crate::appearance::Appearance;
 use crate::terminal::rich_history::render_rich_history;
 use crate::terminal::HistoryEntry;
 use crate::util::time_format::format_approx_duration_from_now;
+
+pub(crate) const NATIVE_COMPLETION_BORDER_WIDTH: f32 = 1.;
+pub(crate) const NATIVE_COMPLETION_ROW_PADDING: f32 = 4.;
 
 /// This enum allows the parent view to indicate which type of details panel is shown.
 #[derive(Clone, Debug)]
@@ -169,6 +175,7 @@ fn icon_type(suggestion: &Suggestion) -> ItemIconType {
 }
 
 pub struct InputSuggestions {
+    native: Option<native::NativeCompletionPresentation>,
     handle: WeakViewHandle<Self>,
     items: Vec<Item>,
     list_state: UniformListState,
@@ -288,6 +295,7 @@ impl InputSuggestions {
         let _ = ctx.spawn_stream_local(visible_items_rx, Self::on_visible_items, |_, _| {});
 
         Self {
+            native: None,
             handle: ctx.handle(),
             items: vec![],
             list_state: UniformListState::new(),
@@ -465,6 +473,7 @@ impl InputSuggestions {
 
     /// Sets the items within the suggestions list
     pub fn set_items(&mut self, items: Vec<Item>) {
+        self.native = None;
         // Reset state after items have been replaced.
         self.list_state = UniformListState::default();
         self.items = items;
@@ -549,7 +558,12 @@ impl InputSuggestions {
         };
         self.selected_index = Some(new_selected_index);
 
-        self.list_state.scroll_to(new_selected_index);
+        let row = self
+            .native_grid_layout()
+            .map_or(new_selected_index, |layout| {
+                layout.position(new_selected_index).0
+            });
+        self.list_state.scroll_to(row);
 
         if let Some(item) = self.items.get(new_selected_index) {
             ctx.emit(Event::Select(item.clone()));
@@ -1028,6 +1042,9 @@ impl View for InputSuggestions {
     }
 
     fn render(&self, ctx: &AppContext) -> Box<dyn Element> {
+        if self.native.is_some() {
+            return self.render_native_completions(ctx);
+        }
         Flex::column()
             .with_child(Shrinkable::new(1.0, self.render_items(ctx)).finish())
             .finish()

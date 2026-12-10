@@ -1,5 +1,5 @@
 use itertools::Itertools;
-use warp_command_signatures::{FlagStyle, Signature as SpecSignature};
+use warp_completion_metadata::{FlagStyle, Signature as SpecSignature};
 
 use crate::completer::{
     describe::OptionCaseSensitivity,

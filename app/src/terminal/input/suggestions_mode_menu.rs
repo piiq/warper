@@ -11,7 +11,7 @@ use super::{
 use crate::appearance::Appearance;
 use crate::input_suggestions::{
     DETAILS_PANEL_MARGIN, DETAILS_PANEL_PADDING, HISTORY_DETAILS_PANEL_WIDTH,
-    LABEL_PADDING as InputSuggestionsLabelPadding,
+    LABEL_PADDING as InputSuggestionsLabelPadding, NATIVE_COMPLETION_BORDER_WIDTH,
 };
 use crate::themes::theme::WarpTheme;
 use warpui::elements::{
@@ -19,6 +19,7 @@ use warpui::elements::{
     ParentElement, Radius, Resizable, Shrinkable, SizeConstraintCondition, SizeConstraintSwitch,
 };
 use warpui::presenter::ChildView;
+use warpui::AppContext;
 
 enum SuggestionsResizeConfig {
     WidthAndHeight,
@@ -88,11 +89,28 @@ impl Input {
         &self,
         appearance: &Appearance,
         menu_positioning: MenuPositioning,
+        ctx: &AppContext,
     ) -> Box<dyn Element> {
         let theme = appearance.theme();
         let corner_radius = CornerRadius::with_all(Radius::Pixels(6.));
 
         let content = ChildView::new(&self.input_suggestions).finish();
+
+        if let Some(width) = self.input_suggestions.as_ref(ctx).native_width() {
+            return Container::new(
+                ConstrainedBox::new(content)
+                    .with_width(width)
+                    .with_max_height(self.size_info(ctx).pane_height_px().as_f32() * 0.55)
+                    .finish(),
+            )
+            .with_background(theme.surface_2())
+            .with_border(
+                Border::all(NATIVE_COMPLETION_BORDER_WIDTH).with_border_fill(theme.outline()),
+            )
+            .with_corner_radius(corner_radius)
+            .with_drop_shadow(DropShadow::default())
+            .finish();
+        }
 
         self.render_suggestions_container(
             0.,

@@ -969,195 +969,166 @@ if [[ -z $WARP_BOOTSTRAPPED ]]; then
   # Set history to flush after every command
   setopt share_history
 
-  # Overrides compadd so that we can hook into parts of the completion stack
-  # where richer completions data is available.
-  #
-  # Adapted from https://github.com/Valodim/zsh-capture-completion/blob/740fce754393513d57408bc585fde14e4404ba5a/capture.zsh#L51
-  #
-  # Licensed under the MIT license - Copyright (c) 2015 Vincent Breitmoser.
-  function compadd () {
-    # If we're not expecting to override compadd or if any of -O, -A or -D are given,
-    # then just delegate to the main compadd.
-    if [[ -z "${COMPADD_OVERRIDE}" || "${COMPADD_OVERRIDE}" == "false" || ${@[1,(i)(-|--)]} == *-(O|A|D)\ * ]]; then
-        # if that is the case, just delegate and leave
-        builtin compadd "$@"
-        return $?
+  # Use the user's completion setup, initializing the standard system when
+  # their rc files have not done so. Do not write a completion cache.
+  if (( ! $+functions[compdef] )); then
+    autoload -Uz compinit
+    compinit -D
+  fi
+
+  # Capture the shell's display strings separately from the text ZLE inserts.
+  # The display pass asks _describe for per-match rows; native grouped lists
+  # can otherwise store their descriptions as non-insertable dummy matches.
+  function warp_capture_compadd () {
+    local -a warp_display_options warp_capture_options warp_other_options
+    local -a warp_display_values warp_display_hits warp_prefix warp_suffix
+    local -a warp_hidden_prefix warp_hidden_suffix warp_ignored_prefix warp_ignored_suffix
+    zparseopts -E -a warp_other_options - \
+      d:=warp_display_options D:=warp_capture_options O:=warp_capture_options A:=warp_capture_options \
+      P:=warp_prefix S:=warp_suffix p:=warp_hidden_prefix s:=warp_hidden_suffix \
+      i:=warp_ignored_prefix I:=warp_ignored_suffix W: F: J: V: X: x: r: R: M: E: o:: \
+      a k q Q f e n U l 1 2 C
+    if (( ${#warp_display_options} && ! ${#warp_capture_options} )); then
+      local warp_display_ref=$warp_display_options[-1]
+      if [[ $warp_display_ref == \(*\) ]]; then
+        warp_display_values=("${(@Q)${(z)${warp_display_ref[2,-2]}}}")
+      else
+        warp_display_values=("${(@P)warp_display_ref}")
+      fi
+      builtin compadd -A warp_display_hits -D warp_display_values "$@"
+      local -i warp_display_index
+      local warp_display_key
+      for (( warp_display_index=1; warp_display_index<=${#warp_display_hits}; warp_display_index++ )); do
+        warp_display_key="$IPREFIX${warp_ignored_prefix[2]}${warp_prefix[2]}${warp_hidden_prefix[2]}${warp_display_hits[$warp_display_index]}${warp_hidden_suffix[2]}${warp_suffix[2]}$ISUFFIX${warp_ignored_suffix[2]}"
+        warp_completion_displays[$warp_display_key]=${warp_display_values[$warp_display_index]}
+      done
+      if (( $warp_other_options[(Ie)-l] )); then
+        warp_completion_single_column=1
+      fi
     fi
-
-    # be careful with namespacing here, we don''t want to mess with stuff that
-    # should be passed to compadd!
-    typeset -a __hits __dscr __tmp
-
-    # do we have a description parameter?
-    # note we don''t use zparseopts here because of combined option parameters
-    # with arguments like -default- confuse it.
-    if (( $@[(I)-d] )); then # kind of a hack, $+@[(r)-d] doesn''t work because of line noise overload
-        # next param after -d
-        __tmp=${@[$[${@[(i)-d]}+1]]}
-        # description can be given as an array parameter name, or inline () array
-        if [[ $__tmp == \(* ]]; then
-            eval "__dscr=$__tmp"
-        else
-            __dscr=( "${(@P)__tmp}" )
-        fi
+    if [[ -n $warp_saved_compadd ]]; then
+      warp_original_compadd "$@"
+    else
+      builtin compadd "$@"
     fi
-
-    # capture completions by injecting -A parameter into the compadd call.
-    # this takes care of matching for us.
-    builtin compadd -A __hits -D __dscr "$@"
-
-    setopt localoptions norcexpandparam extendedglob
-
-    # extract prefixes and suffixes from compadd call. we can''t do zsh''s cool
-    # -r remove-func magic, but it''s better than nothing.
-    typeset -A apre hpre hsuf asuf
-    # Parse compadd options, based on the documentation.  Unused flags are left
-    # in the array extra_args.  There are additional arguments we don't check
-    # for here, but they all take arguments, so wouldn't interfere with parsing
-    # of consolidated flags (e.g.: -Qf being parsed as -Q and -f).
-    zparseopts -E -a extra_args - f=dirsuf P:=apre p:=hpre S:=asuf s:=hsuf a k q Q e n U l 1 2 C
-
-    # Change dirsuf to store whether or not the -f flag was provided.
-    integer dirsuf=${#dirsuf}
-
-    # just drop
-    [[ -n $__hits ]] || return
-
-    # this is the point where we have all matches in $__hits and all
-    # descriptions in $__dscr!
-
-    # display all matches
-    local dsuf dscr
-    for i in {1..$#__hits}; do
-        # add a dir suffix?
-        (( dirsuf )) && [[ -d $__hits[$i] ]] && dsuf=/ || dsuf=
-        # description to be displayed afterwards
-        (( $#__dscr >= $i )) && dscr="${${__dscr[$i]}##$__hits[$i] #}" || dscr=""
-
-        local match="$__hits[$i]$dsuf"
-
-        print -n "\e]9280;C"$OSC_PARAM_SEPARATOR$match$OSC_END
-        print -n "\e]9280;D?description"$OSC_PARAM_SEPARATOR$dscr$OSC_END
-    done
   }
 
-  # Marks the start of completions generation using a custom OSC.
-  # Expects the `format` as the first positional argument.
-  function warp_mark_start_of_completions () {
-    printf '\e]9280;A;%s\a' $1
-  }
-
-  function warp_mark_start_of_completions_for_list_choices () {
-    warp_mark_start_of_completions 'raw'
-  }
-
-  function warp_mark_start_of_completions_for_compadd_override () {
-    warp_mark_start_of_completions 'incrementally_typed'
-  }
-
-  # Marks the end of completions generation using a custom OSC.
-  function warp_mark_end_of_completions () {
-    printf '\e]9280;B\a'
-  }
-
-  # The main logic for generating completions.
   function warp_main_completer () {
-    # We want all the results listed.
-    compstate[list_max]=-1
-
-    # Delegate to `_generic` to kick off the completion pipeline. We call `_generic` instead of `_main_complete` to
-    # ensure the proper completion context is set. Internally, `_generic` will call `_main_complete`.
-    # We fake the number of columns to some large, arbitrary amount as a best-effort approach
-    # to mitigate description truncation.
-    COLUMNS=500 _generic
+    _generic
+    # Completion functions still use the user's matching styles. The shell's
+    # interactive menu must stay closed while the app collects its matches.
+    unset MENUSELECT MENUMODE
+    warp_completion_match_count=$compstate[nmatches]
+    if [[ $warp_completion_insert == unambiguous ]]; then
+      warp_completion_count=$compstate[nmatches]
+      warp_completion_list_lines=$compstate[list_lines]
+      local -i list_max=$compstate[list_max]
+      if (( list_max > 0 )); then
+        warp_completion_defer_list=$(( warp_completion_count > list_max ))
+      elif (( list_max < 0 )); then
+        warp_completion_defer_list=$(( warp_completion_list_lines > -list_max ))
+      else
+        warp_completion_defer_list=$(( warp_completion_list_lines + BUFFERLINES > LINES ))
+      fi
+      warp_completion_rows_first=0
+      if [[ -o listrowsfirst || $compstate[list] == *rows* ]]; then
+        warp_completion_rows_first=1
+      fi
+    fi
+    # Let zsh compute the text inserted by the first Tab, including common
+    # prefixes and quoting. Selecting an individual match is a separate step.
+    compstate[insert]="$warp_completion_insert"
+    compstate[list]=''
   }
+  zle -C warp_complete_internal complete-word warp_main_completer
+  zle -C warp_complete_display_internal complete-word warp_main_completer
+  zstyle ':completion:warp_complete_display_internal:*' list-grouped false
 
-  # Lists completion matches via the builtin list-choices widget.
-  function warp_complete_via_list_choices () {
-    # Start by reading in the completion buffer.
-    zle warp_read_completion_buffer
+  function warp_complete () {
+    local MENUSELECT MENUMODE
+    local encoded_buffer completion_buffer
+    # Read escaped bytes so tty input flags cannot translate embedded newlines.
+    # Decode as data; the completion buffer is never evaluated as shell code.
+    IFS= read -r -d $'\4' -s "$(print -n -- $'encoded_buffer?\e]9280;P\a')" < /dev/tty
+    local -i completion_cursor="${encoded_buffer%%;*}"
+    printf -v completion_buffer '%b' "${encoded_buffer#*;}"
 
-    # Adding a post-hook here is not helpful because
-    # it doesn't tell us when the completions have all been _listed_.
-    # So instead, we unset ALWAYS_LAST_PROMPT so that the prompt
-    # is always returned and then use prompt markers to determine
-    # when completions output is finished.
-    unsetopt ALWAYS_LAST_PROMPT
-    compprefuncs=( warp_mark_start_of_completions_for_list_choices )
-    zle warp_complete_via_list_choices_internal
-    BUFFER=""
+    local -a warp_completion_buffers warp_completion_prefix
+    local -i warp_completion_count=0 warp_completion_match_count=0 warp_completion_index=1
+    local -i warp_completion_defer_list=0
+    local -i warp_completion_list_lines=0 warp_completion_rows_first=0
+    local -i warp_completion_single_column=0
+    local -A warp_completion_displays
+    local -a warp_completed_words
+    local warp_saved_compadd=${functions[compadd]-}
+    local warp_completed_word
+    local warp_completion_insert=unambiguous
+    # Hide ZLE redraws while asking zsh to insert and cycle through matches.
+    # Capturing the inserted buffer preserves zsh's quoting, prefixes, and
+    # suffixes, including spaces, directory slashes, and option equals signs.
+    print -rn -- "${DCS_START}a"
+    {
+      BUFFER="$completion_buffer"
+      zle push-line
+      zle get-line
+      CURSOR=$completion_cursor
+      zle warp_complete_internal
+      if (( warp_completion_count == 1 )) && [[ -n "$RBUFFER" ]]; then
+        zle .auto-suffix-remove
+      fi
+      warp_completion_prefix=("$CURSOR" "$BUFFER")
+      if (( warp_completion_count > 1 )); then
+        BUFFER="$completion_buffer"
+        zle push-line
+        zle get-line
+        CURSOR=$completion_cursor
+        warp_completion_insert='menu:1'
+        zmodload zsh/zutil
+        if [[ -n $warp_saved_compadd ]]; then
+          functions[warp_original_compadd]=$warp_saved_compadd
+        fi
+        functions[compadd]=$functions[warp_capture_compadd]
+        zle warp_complete_display_internal -w
+      fi
+      for (( warp_completion_index=1; warp_completion_index<=warp_completion_match_count; warp_completion_index++ )); do
+        if (( warp_completion_index > 1 )); then
+          # A nested widget does not inherit a numeric argument of one.
+          # Explicitly advance, rather than reinserting the current match.
+          zle .menu-complete -n 1
+        fi
+        warp_completed_words=("${(@z)LBUFFER}")
+        warp_completed_word=${(Q)warp_completed_words[-1]}
+        warp_completion_buffers+=("$CURSOR" "$BUFFER" "${warp_completion_displays[$warp_completed_word]-}")
+      done
+    } always {
+      if [[ -n $warp_saved_compadd ]]; then
+        functions[compadd]=$warp_saved_compadd
+        (( $+functions[warp_original_compadd] )) && unfunction warp_original_compadd
+      else
+        (( $+functions[compadd] )) && unfunction compadd
+      fi
+      BUFFER=''
+      print -rn -- "$DCS_END"
+    }
+
+    print -rn -- $'\e]9280;A;incrementally_typed\a'
+    local encoded_prefix
+    encoded_prefix=$(printf '%s\0' "${warp_completion_prefix[@]}" | command -p od -An -v -tx1 | command -p tr -d ' \n')
+    print -rn -- $'\e]9280;F;'"$encoded_prefix;$warp_completion_defer_list;$warp_completion_count;$warp_completion_list_lines;$warp_completion_rows_first;$warp_completion_single_column$OSC_END"
+    if (( ${#warp_completion_buffers} )); then
+      # Encode in one batch so semicolons, newlines, and control characters
+      # remain data inside the OSC rather than terminal escape sequences.
+      local encoded_buffers
+      encoded_buffers=$(printf '%s\0' "${warp_completion_buffers[@]}" | command -p od -An -v -tx1 | command -p tr -d ' \n')
+      print -rn -- $'\e]9280;E;'"$encoded_buffers$OSC_END"
+    fi
+    print -rn -- $'\e]9280;B\a'
   }
-
-  # Gathers completion matches by overriding compadd
-  # and emitting the completions directly there.
-  function warp_complete_via_compadd_override () {
-    # Start by reading in the completion buffer.
-    zle warp_read_completion_buffer
-
-    compprefuncs=( warp_mark_start_of_completions_for_compadd_override )
-    comppostfuncs=( warp_mark_end_of_completions )
-    COMPADD_OVERRIDE=true
-    zle warp_complete_via_compadd_override_internal
-    BUFFER=""
-    unset COMPADD_OVERRIDE
-  }
-
-  function warp_read_completion_buffer() {
-    # Read data from the terminal into a temporary variable and set it as the
-    # current zle buffer.  We want to prevent anything visible from being sent
-    # to the terminal (it would be treated as background output), so we use -s
-    # to suppress echoing and send an OSC as the synchronization signal (so the
-    # terminal knows when to send the input buffer that needs completions).
-    local TEMP
-    IFS= read -d $'\4' -s "$(echo -e "TEMP?\e]9280;P\a")" < /dev/tty
-    BUFFER="$TEMP"
-
-    # We push and pop the buffer stack to get zle to properly treat the buffer
-    # as the data for the completer run.  Without this, the completer will
-    # attempt to complete on an empty string.
-    #
-    # We use DCS start and end markers to swallow the line editor redraw that
-    # occurs when we call `get-line`; we want to make sure it doesn't get
-    # shown in a background block.  The "a" after the DCS start sequence
-    # ensures we don't try to parse this as a JSON-encoded hook.
-    echo -n "${DCS_START}a"
-    zle push-line
-    zle get-line
-    echo -n "$DCS_END"
-  }
-  zle -N warp_read_completion_buffer
-
-  # Registers the custom completion widgets and hooks them up to
-  # the main logic for completing.
-  zle -C warp_complete_via_list_choices_internal list-choices warp_main_completer
-  zle -C warp_complete_via_compadd_override_internal list-choices warp_main_completer
-
-  # Registers widgets for generating native-shell completions 
-  # and sets up bindkeys to trigger them.
-  #
-  # We use intermediate widgets rather than binding
-  # directly to the completion widgets so that we can
-  # access normal widget features (e.g. BUFFER).
-  zle -N warp_complete_via_list_choices
-  zle -N warp_complete_via_compadd_override
-  bindkey '^X' warp_complete_via_list_choices
-  bindkey '^Y' warp_complete_via_compadd_override
-
-  # Set style for the list-choices approach
-  zstyle ':completion:warp_complete_via_list_choices:*' verbose no
-  zstyle ':completion:warp_complete_via_list_choices:*' list-packed yes
-  zstyle ':completion:warp_complete_via_list_choices:*' list-rows-first yes
-  zstyle ':completion:warp_complete_via_list_choices:*' list-prompt ''
-
-  # Avoid grouping. Under certain conditions, grouping can cause options to be printed
-  # after the compostfunc hook is called.
-  zstyle ':completion:warp_complete_via_compadd_override:*' list-grouped false
-  zstyle ':completion:warp_complete_via_compadd_override:*' insert-tab false
-  zstyle ':completion:warp_complete_via_compadd_override:*' verbose yes
-  # Setting list-separator to an empty string avoids an extra `--` from being added
-  # between the hit and the description.
-  zstyle ':completion:warp_complete_via_compadd_override:*' list-separator ''
-
+  zle -N warp_complete
+  # Reserve a private sequence instead of replacing the user's Ctrl-X/Y bindings.
+  bindkey -M emacs '^[[9280~' warp_complete
+  bindkey -M viins '^[[9280~' warp_complete
+  bindkey -M vicmd '^[[9280~' warp_complete
 
   function warp_bootstrapped () {
     # Note that for now we don't support dynamically changing HISTFILE within a session.

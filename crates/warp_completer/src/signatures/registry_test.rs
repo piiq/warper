@@ -3,11 +3,45 @@ use crate::completer::CompletionContext;
 use crate::completer::TopLevelCommandCaseSensitivity;
 use crate::signatures::registry::SignatureResult;
 use crate::signatures::testing::{create_test_command_registry, test_signature};
+use warp_completion_metadata::Signature;
+
+fn kubectl_signature() -> Signature {
+    let mut signature = test_signature();
+    signature.name = "kubectl".into();
+    signature.arguments = None;
+    let mut namespace = signature
+        .options()
+        .iter()
+        .find(|option| option.exact_string.iter().any(|name| name == "--not-long"))
+        .unwrap()
+        .clone();
+    namespace.exact_string = vec!["-n".into(), "--namespace".into()];
+    let mut context = namespace.clone();
+    context.exact_string = vec!["--context".into()];
+    signature.options = Some(vec![namespace, context]);
+
+    let mut get = signature.clone();
+    get.name = "get".into();
+    get.subcommands = None;
+    get.options = None;
+    let mut api_resources = get.clone();
+    api_resources.name = "api-resources".into();
+    let mut no_headers = test_signature().options().first().unwrap().clone();
+    no_headers.exact_string = vec!["--no-headers".into()];
+    no_headers.arguments = None;
+    api_resources.options = Some(vec![no_headers]);
+    signature.subcommands = Some(vec![get, api_resources]);
+    signature
+}
 
 #[test]
 fn test_find_command_from_a_top_level_signature() {
-    let bundle = warp_command_signatures::signature_by_name("bundle")
-        .expect("global command signatures should include 'bundle'");
+    let mut bundle = test_signature();
+    bundle.name = "bundle".into();
+    let mut exec = test_signature();
+    exec.name = "exec".into();
+    exec.subcommands = None;
+    bundle.subcommands = Some(vec![exec]);
 
     let registry = create_test_command_registry([bundle.clone(), test_signature()]);
 
@@ -27,8 +61,7 @@ fn test_find_command_from_a_top_level_signature() {
 
 #[test]
 fn test_find_subcommand_signature_with_flags() {
-    let kubectl = warp_command_signatures::signature_by_name("kubectl")
-        .expect("global command signatures should include 'kubectl'");
+    let kubectl = kubectl_signature();
 
     let registry = create_test_command_registry([kubectl.clone(), test_signature()]);
 
@@ -48,8 +81,7 @@ fn test_find_option_by_name_exact_match_does_not_match_substring() {
     // Regression test: "-n" should match the "-n"/"--namespace" option, NOT
     // "--no-headers" (which contains the substring "-n"). The fix uses exact
     // equality instead of `contains`.
-    let kubectl = warp_command_signatures::signature_by_name("kubectl")
-        .expect("global command signatures should include 'kubectl'");
+    let kubectl = kubectl_signature();
 
     let registry = create_test_command_registry([kubectl, test_signature()]);
 
@@ -186,8 +218,7 @@ fn test_optional_flag_arg_does_not_consume_subcommand() {
 fn test_alias_expansion_path_skips_flag_with_value_before_subcommand() {
     // Exercises signature_with_alias_expansion (not just signature_from_tokens)
     // to ensure the alias-expansion code path also skips flags before subcommands.
-    let kubectl = warp_command_signatures::signature_by_name("kubectl")
-        .expect("global command signatures should include 'kubectl'");
+    let kubectl = kubectl_signature();
 
     let registry = create_test_command_registry([kubectl]);
     let ctx = FakeCompletionContext::new(registry).with_case_sensitivity();
@@ -208,8 +239,7 @@ fn test_alias_expansion_path_skips_flag_with_value_before_subcommand() {
 fn test_alias_expansion_path_skips_multiple_flags_before_subcommand() {
     // Exercises signature_with_alias_expansion with multiple flags (valued and
     // switch) placed before the subcommand.
-    let kubectl = warp_command_signatures::signature_by_name("kubectl")
-        .expect("global command signatures should include 'kubectl'");
+    let kubectl = kubectl_signature();
 
     let registry = create_test_command_registry([kubectl]);
     let ctx = FakeCompletionContext::new(registry).with_case_sensitivity();

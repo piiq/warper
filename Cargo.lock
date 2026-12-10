@@ -3900,7 +3900,7 @@ dependencies = [
  "pathfinder_geometry",
  "rand 0.8.5",
  "regex",
- "rust-embed 8.7.2",
+ "rust-embed",
  "serde",
  "serde_json",
  "settings",
@@ -3911,7 +3911,6 @@ dependencies = [
  "sysinfo",
  "version-compare",
  "warp",
- "warp-command-signatures",
  "warp_cli",
  "warp_core",
  "warpui",
@@ -6868,36 +6867,12 @@ dependencies = [
 
 [[package]]
 name = "rust-embed"
-version = "6.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a36224c3276f8c4ebc8c20f158eca7ca4359c8db89991c4925132aaaf6702661"
-dependencies = [
- "rust-embed-impl 6.8.1",
- "rust-embed-utils 7.8.1",
- "walkdir",
-]
-
-[[package]]
-name = "rust-embed"
 version = "8.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "025908b8682a26ba8d12f6f2d66b987584a4a87bc024abc5bbc12553a8cd178a"
 dependencies = [
- "rust-embed-impl 8.7.2",
- "rust-embed-utils 8.7.2",
- "walkdir",
-]
-
-[[package]]
-name = "rust-embed-impl"
-version = "6.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49b94b81e5b2c284684141a2fb9e2a31be90638caf040bf9afbc5a0416afe1ac"
-dependencies = [
- "proc-macro2",
- "quote",
- "rust-embed-utils 7.8.1",
- "syn 2.0.117",
+ "rust-embed-impl",
+ "rust-embed-utils",
  "walkdir",
 ]
 
@@ -6909,19 +6884,8 @@ checksum = "6065f1a4392b71819ec1ea1df1120673418bf386f50de1d6f54204d836d4349c"
 dependencies = [
  "proc-macro2",
  "quote",
- "rust-embed-utils 8.7.2",
+ "rust-embed-utils",
  "syn 2.0.117",
- "walkdir",
-]
-
-[[package]]
-name = "rust-embed-utils"
-version = "7.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d38ff6bf570dc3bb7100fce9f7b60c33fa71d80e88da3f2580df4ff2bdded74"
-dependencies = [
- "globset",
- "sha2",
  "walkdir",
 ]
 
@@ -8844,7 +8808,7 @@ dependencies = [
  "asset_cache",
  "pathfinder_color",
  "pathfinder_geometry",
- "rust-embed 8.7.2",
+ "rust-embed",
  "rustls",
  "warp_core",
  "warpui",
@@ -9349,7 +9313,7 @@ dependencies = [
  "regex",
  "regex-automata",
  "repo_metadata",
- "rust-embed 8.7.2",
+ "rust-embed",
  "rustls",
  "schemars 1.0.4",
  "security-framework-sys",
@@ -9402,7 +9366,7 @@ dependencies = [
  "virtual-fs",
  "vte",
  "walkdir",
- "warp-command-signatures",
+ "warp-completion-metadata",
  "warp_cli",
  "warp_completer",
  "warp_core",
@@ -9421,24 +9385,6 @@ dependencies = [
  "winreg",
  "x11rb",
  "zbus",
-]
-
-[[package]]
-name = "warp-command-signatures"
-version = "0.0.0"
-source = "git+https://github.com/warpdotdev/command-signatures.git?rev=48fd7aa5b7b4d99f5db57d1c5a25c47c05567fcf#48fd7aa5b7b4d99f5db57d1c5a25c47c05567fcf"
-dependencies = [
- "cfg-if",
- "itertools 0.10.5",
- "lazy_static",
- "log",
- "rayon",
- "regex",
- "rust-embed 6.8.1",
- "serde",
- "serde_json",
- "serde_with 3.25.0",
- "warp-completion-metadata",
 ]
 
 [[package]]
@@ -9477,7 +9423,6 @@ dependencies = [
  "async-recursion",
  "async-trait",
  "bincode",
- "clap",
  "command",
  "derive-new",
  "dirs 6.0.0",
@@ -9496,8 +9441,7 @@ dependencies = [
  "string-offset",
  "thiserror 2.0.17",
  "typed-path",
- "warp-command-signatures",
- "warp_cli",
+ "warp-completion-metadata",
  "warp_completer",
  "warp_core",
  "warp_util",
@@ -9712,7 +9656,7 @@ dependencies = [
  "pathfinder_geometry",
  "rand 0.8.5",
  "resvg",
- "rust-embed 8.7.2",
+ "rust-embed",
  "serde",
  "sum_tree",
  "takecell",
@@ -9788,7 +9732,7 @@ dependencies = [
  "raw-window-handle 0.6.2",
  "resvg",
  "rstar",
- "rust-embed 8.7.2",
+ "rust-embed",
  "rustc-hash 2.1.1",
  "schemars 1.0.4",
  "serde",

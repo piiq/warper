@@ -5,7 +5,7 @@ pub(crate) mod fixtures;
 pub use fixtures::*;
 
 pub fn create_test_command_registry(
-    signatures: impl IntoIterator<Item = warp_command_signatures::Signature>,
+    signatures: impl IntoIterator<Item = warp_completion_metadata::Signature>,
 ) -> CommandRegistry {
     use std::collections::HashMap;
 

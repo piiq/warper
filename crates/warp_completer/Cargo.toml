@@ -12,7 +12,6 @@ async-recursion.workspace = true
 async-trait.workspace = true
 anyhow.workspace = true
 bincode.workspace = true
-clap.workspace = true
 derive-new = "0.5.8"
 dirs.workspace = true
 futures.workspace = true
@@ -29,13 +28,12 @@ shellexpand.workspace = true
 smol_str.workspace = true
 string-offset.workspace = true
 thiserror.workspace = true
-warp_cli.workspace = true
 warp_core.workspace = true
 warpui.workspace = true
 warp_util.workspace = true
 typed-path.workspace = true
 command = { path = "../command" }
-warp-command-signatures = { workspace = true, features = ["embed-signatures"] }
+warp-completion-metadata.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true

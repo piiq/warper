@@ -11,8 +11,9 @@ use crate::completer::testing::{
 };
 use crate::meta::Span;
 use crate::signatures::testing::{
-    cd_signature, create_test_command_registry, fuzzy_signature, git_signature, java_signature,
-    ls_signature, npm_signature, signature_with_empty_positional, test_signature,
+    cd_signature, chmod_signature, command_wrapper_signature, create_test_command_registry,
+    fuzzy_signature, git_signature, java_signature, ls_signature, mv_signature, npm_signature,
+    signature_with_empty_positional, test_signature,
 };
 use crate::signatures::CommandRegistry;
 
@@ -439,7 +440,7 @@ pub fn test_cd_from_home_dir() {
 
 #[test]
 pub fn test_completions_ordering_within_group() {
-    let mut ctx = FakeCompletionContext::new(CommandRegistry::default());
+    let mut ctx = FakeCompletionContext::new(create_test_command_registry([chmod_signature()]));
 
     let chmod_res = complete_at_end_of_line("chmod ", &ctx);
     assert_eq!(chmod_res, vec!["664", "744", "777", "a+rx", "u+x"],);
@@ -739,7 +740,10 @@ fn test_replacement_span() {
 /// has an argument where `is_command` is true.
 #[test]
 pub fn test_completion_results_shows_top_level_commands_for_is_command_argument() {
-    let registry = CommandRegistry::default();
+    let registry = create_test_command_registry([
+        command_wrapper_signature("sudo"),
+        command_wrapper_signature("command"),
+    ]);
     let ctx =
         FakeCompletionContext::new(registry).with_top_level_commands(["git", "sudo", "command"]);
 
@@ -765,7 +769,7 @@ pub fn test_completion_results_shows_top_level_commands_for_is_command_argument(
 /// if a command's argument is marked as `is_command: true` but also has a list of static `ArgumentTypes`.
 #[test]
 pub fn test_completion_results_shows_arguments_for_is_command_argument() {
-    let registry = CommandRegistry::default();
+    let registry = create_test_command_registry([command_wrapper_signature("sudo")]);
     registry.register_signature(test_signature());
     registry.register_signature(git_signature());
     let ctx =
@@ -791,7 +795,7 @@ pub fn test_completion_results_shows_arguments_for_is_command_argument() {
 #[test]
 pub fn test_completion_results_for_is_command_argument() {
     // Create the normal command registry with our custom `git` signature.
-    let registry = CommandRegistry::default();
+    let registry = create_test_command_registry([command_wrapper_signature("sudo")]);
     registry.register_signature(git_signature());
 
     let ctx = FakeCompletionContext::new(registry).with_top_level_commands(["git", "sudo"]);
@@ -1195,7 +1199,7 @@ pub fn test_mv() {
             EngineDirEntry::test_dir("src"),
         ])
         .with_entries(pwd.join("src/"), [EngineDirEntry::test_file("buzz")]);
-    let ctx = FakeCompletionContext::new(CommandRegistry::default())
+    let ctx = FakeCompletionContext::new(create_test_command_registry([mv_signature()]))
         .with_path_completion_context(path_ctx);
 
     assert_eq!(
@@ -1258,7 +1262,7 @@ pub fn test_env_var_completion() {
         );
 
     let env_vars = HashSet::from_iter([("HOME".into()), ("BAR".into()), ("BAZZ".into())]);
-    let ctx = FakeCompletionContext::new(CommandRegistry::default())
+    let ctx = FakeCompletionContext::new(create_test_command_registry([cd_signature()]))
         .with_path_completion_context(path_ctx)
         .with_top_level_commands(["cargo", "cd", "git"])
         .with_environment_variable_names(env_vars);

@@ -1,94 +1,88 @@
+use anyhow::{ensure, Context};
 use warp_completer::completer::{Match, MatchedSuggestion, Suggestion, SuggestionType};
-
-/// The completions data coming from the shell.
-///
-/// For now, we only support sourcing shell completion data for zsh,
-/// but eventually parsing will require knowing which shell the data came from.
-#[derive(Clone, Debug)]
-pub enum ShellData {
-    /// The completions will be emitted as raw shell completion data, where
-    /// each individual result is delimited by whitespace.
-    /// For now, we assume that the results are sorted.
-    Raw { output: String },
-    /// The completions will be emitted as typed completion results, one-by-one, directly from the shell.
-    /// After a completion is emitted, it can still be updated; see [`ShellCompletion::update`].
-    IncrementallyTyped { output: Vec<ShellCompletion> },
-}
 
 /// A completion result that was produced natively by the shell.
 #[derive(Clone, Debug)]
 pub struct ShellCompletion {
-    name: String,
-    description: Option<String>,
-    suggestion_type: SuggestionType,
+    replacement: String,
+    cursor_offset: usize,
+    list_info: Option<NativeCompletionListInfo>,
+    display: Option<String>,
 }
 
-/// Enum indicating which field of a [`ShellCompletion`] should be updated.
-pub enum ShellCompletionUpdate {
-    Description { value: String },
+/// Listing policy and geometry reported by the running Zsh completion system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeCompletionListInfo {
+    pub requires_confirmation: bool,
+    pub matches: usize,
+    pub lines: usize,
+    pub rows_first: bool,
+    pub single_column: bool,
 }
 
 impl ShellCompletion {
-    pub fn new(name: String) -> Self {
-        Self {
-            name: name.trim().to_string(),
-            description: None,
-            suggestion_type: SuggestionType::Argument,
-        }
+    pub fn from_encoded_buffers(encoded: &str) -> anyhow::Result<Vec<Self>> {
+        Self::decode_buffers(encoded, false)
     }
 
-    pub(super) fn update(&mut self, completion_update: ShellCompletionUpdate) {
-        match completion_update {
-            ShellCompletionUpdate::Description { value } => {
-                if !value.is_empty() {
-                    self.description = Some(value.trim().to_string());
-                }
-            }
-        }
+    pub fn from_encoded_candidates(encoded: &str) -> anyhow::Result<Vec<Self>> {
+        Self::decode_buffers(encoded, true)
     }
-}
 
-impl ShellData {
-    /// Returns the corresponding `ShellData` given a format type.
-    pub fn from_format_type(format: &str) -> Option<ShellData> {
-        match format {
-            "raw" => Some(ShellData::Raw {
-                output: Default::default(),
-            }),
-            "incrementally_typed" => Some(ShellData::IncrementallyTyped {
-                output: Default::default(),
-            }),
-            _ => None,
-        }
+    fn decode_buffers(encoded: &str, with_display: bool) -> anyhow::Result<Vec<Self>> {
+        let buffers = String::from_utf8(hex::decode(encoded)?)?;
+        let fields: Vec<_> = buffers.split_terminator('\0').collect();
+        let fields_per_candidate = if with_display { 3 } else { 2 };
+        ensure!(
+            fields.len() % fields_per_candidate == 0,
+            "Incomplete shell completion buffer"
+        );
+        fields
+            .chunks_exact(fields_per_candidate)
+            .map(|fields| {
+                let cursor: usize = fields[0].parse()?;
+                let name = fields[1];
+                let cursor_offset = name
+                    .char_indices()
+                    .map(|(index, _)| index)
+                    .chain(std::iter::once(name.len()))
+                    .nth(cursor)
+                    .context("Shell completion cursor is outside its buffer")?;
+                Ok(Self {
+                    replacement: name.into(),
+                    cursor_offset,
+                    list_info: None,
+                    display: fields
+                        .get(2)
+                        .filter(|display| !display.is_empty())
+                        .map(|display| display.trim_end().to_string()),
+                })
+            })
+            .collect()
     }
-}
 
-impl From<ShellData> for Vec<ShellCompletion> {
-    fn from(shell_data: ShellData) -> Self {
-        match shell_data {
-            // TODO(suraj): Determine the correct parsing strategy for raw shell completion data.
-            ShellData::Raw { output } => output
-                .split_whitespace()
-                .map(|name| ShellCompletion::new(name.into()))
-                .collect(),
-            ShellData::IncrementallyTyped { mut output } => {
-                // TODO: we need to get metadata from the shell about how the results
-                // should be sorted (intra- and inter-groups).
-                output.sort_by(|a, b| a.name.cmp(&b.name));
-                output
-            }
-        }
+    pub fn list_info(&self) -> Option<NativeCompletionListInfo> {
+        self.list_info
+    }
+
+    pub fn into_unambiguous(mut self, list_info: NativeCompletionListInfo) -> Self {
+        self.list_info = Some(list_info);
+        self
     }
 }
 
 impl From<ShellCompletion> for MatchedSuggestion {
     fn from(value: ShellCompletion) -> Self {
-        let suggestion = Suggestion::with_same_display_and_replacement(
-            value.name,
-            value.description,
-            value.suggestion_type,
+        let mut suggestion = Suggestion::with_same_display_and_replacement(
+            value.replacement,
+            None,
+            SuggestionType::Argument,
             Default::default(),
         );
+        suggestion.cursor_offset = Some(value.cursor_offset);
+        if let Some(display) = value.display {
+            suggestion.display = display.into();
+        }
         MatchedSuggestion::new(
             suggestion,
             Match::Prefix {
@@ -97,3 +91,7 @@ impl From<ShellCompletion> for MatchedSuggestion {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "completions_tests.rs"]
+mod tests;

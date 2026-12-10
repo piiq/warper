@@ -19,6 +19,51 @@ use crate::signatures::{
 
 use super::{describe, Description};
 
+fn git_description_registry() -> CommandRegistry {
+    let mut git = git_signature();
+    git.description = Some("The stupid content tracker".into());
+    let subcommand = |name: &str, description: &str, options| {
+        let mut signature = git.clone();
+        signature.name = name.into();
+        signature.description = Some(description.into());
+        signature.subcommands = None;
+        signature.options = options;
+        signature
+    };
+    let option = |names: &[&str], description: &str| {
+        let mut option = git.options().first().unwrap().clone();
+        option.exact_string = names.iter().map(|name| (*name).into()).collect();
+        option.description = Some(description.into());
+        option
+    };
+    let status = subcommand(
+        "status",
+        "Show the working tree status",
+        Some(vec![option(
+            &["--ahead-behind"],
+            "Show ahead and behind counts",
+        )]),
+    );
+    let stash = subcommand(
+        "stash",
+        "Temporarily stores all the modified tracked files",
+        None,
+    );
+    let commit = subcommand(
+        "commit",
+        "Record changes",
+        Some(vec![
+            option(&["-a", "--all"], "Stage all modified and deleted paths"),
+            option(&["-m"], "Use the given message as the commit message"),
+        ]),
+    );
+    git.subcommands
+        .as_mut()
+        .unwrap()
+        .extend([status, stash, commit]);
+    create_test_command_registry([git])
+}
+
 #[cfg(windows)]
 mod windows_constants {
     pub(super) const TEST_WORK_DIR: &str = r"C:\";
@@ -47,7 +92,7 @@ fn describe_at_cursor<T: CompletionContext>(
 
 #[test]
 pub fn test_describe_top_level_commands_case_sensitive() {
-    let ctx = FakeCompletionContext::new(CommandRegistry::default())
+    let ctx = FakeCompletionContext::new(git_description_registry())
         .with_case_sensitivity()
         .with_top_level_commands(vec!["git", "networkQuality"]);
 
@@ -92,7 +137,7 @@ pub fn test_describe_top_level_commands_case_sensitive() {
 
 #[test]
 pub fn test_describe_top_level_commands_case_insensitive() {
-    let ctx = FakeCompletionContext::new(CommandRegistry::default())
+    let ctx = FakeCompletionContext::new(git_description_registry())
         .with_top_level_commands(vec!["git", "networkQuality"]);
 
     assert_eq!(
@@ -144,7 +189,7 @@ pub fn test_describe_top_level_commands_case_insensitive() {
 
 #[test]
 pub fn test_xray_describe() {
-    let ctx = FakeCompletionContext::new(CommandRegistry::default())
+    let ctx = FakeCompletionContext::new(git_description_registry())
         .with_top_level_commands(["git"])
         .with_environment_variable_names(HashSet::from(["HOME".into()]));
 
@@ -217,7 +262,7 @@ pub fn test_xray_describe() {
 
 #[test]
 pub fn test_xray_describe_with_flags() {
-    let ctx = FakeCompletionContext::new(CommandRegistry::default());
+    let ctx = FakeCompletionContext::new(git_description_registry());
 
     let mut line = r"git commit -am";
     assert_eq!(

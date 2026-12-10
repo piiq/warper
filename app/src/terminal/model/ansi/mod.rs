@@ -22,9 +22,7 @@ pub use warp_terminal::model::ansi::control_sequence_parameters::*;
 use warp_terminal::model::{KeyboardModes, KeyboardModesApplyBehavior};
 
 use crate::features::FeatureFlag;
-use crate::terminal::model::completions::{
-    ShellCompletion, ShellCompletionUpdate, ShellData as CompletionsShellData,
-};
+use crate::terminal::model::completions::{NativeCompletionListInfo, ShellCompletion};
 use crate::terminal::model::escape_sequences::C0;
 use crate::terminal::model::index::VisibleRow;
 
@@ -83,12 +81,8 @@ lazy_static! {
 const WARP_COMPLETIONS_OSC_MARKER: &[u8] = b"9280";
 const WARP_COMPLETIONS_START_BYTE: &[u8] = b"A";
 const WARP_COMPLETIONS_END_BYTE: &[u8] = b"B";
-const WARP_COMPLETIONS_MATCH_RESULT_BYTE: &[u8] = b"C";
-
-/// Denotes an OSC that sends metadata about the last match result.
-/// The sequence begins with `D?` followed by the field that should be updated.
-/// For example: `D?description'{OSC_PAYLOAD}` updates the description of the last match.
-const WARP_COMPLETIONS_MATCH_UPDATE_METADATA: &[u8] = b"D?";
+const WARP_COMPLETIONS_BUFFER_RESULTS_BYTE: &[u8] = b"E";
+const WARP_COMPLETIONS_UNAMBIGUOUS_BYTE: &[u8] = b"F";
 
 /// Marks an OSC that tells the terminal that the shell is ready to receive
 /// the the string to run completions for.
@@ -1134,74 +1128,71 @@ where
             // Received a Warp OSC used for completions.
             WARP_COMPLETIONS_OSC_MARKER => match params.get(1) {
                 Some(&WARP_COMPLETIONS_START_BYTE) => {
-                    let Some(format) = params
-                        .get(2)
-                        .map(|osc_data| String::from_utf8_lossy(osc_data))
-                        .and_then(|format| CompletionsShellData::from_format_type(&format))
-                    else {
-                        log::warn!("Warp start completions OSC marker contained invalid format.");
+                    if params.get(2) != Some(&b"incrementally_typed".as_slice()) {
+                        log::warn!("Invalid shell completion format");
                         return;
-                    };
-                    self.handler.start_completions_output(format);
+                    }
+                    self.handler.start_completions_output();
                 }
                 Some(&WARP_COMPLETIONS_END_BYTE) => {
                     self.handler.end_completions_output();
                 }
-                Some(&WARP_COMPLETIONS_MATCH_RESULT_BYTE) => {
-                    // The payload for the OSC is contained in the third parameter.
-                    let Some(data_str) = params
-                        .get(2)
-                        .map(|osc_data| String::from_utf8_lossy(osc_data))
+                Some(
+                    kind @ (&WARP_COMPLETIONS_BUFFER_RESULTS_BYTE
+                    | &WARP_COMPLETIONS_UNAMBIGUOUS_BYTE),
+                ) => {
+                    let Some(encoded) = params.get(2).and_then(|bytes| str::from_utf8(bytes).ok())
                     else {
-                        log::warn!(
-                            "Warp completions match result OSC marker did not contain payload"
-                        );
+                        log::warn!("Missing encoded shell completion buffers");
                         return;
                     };
-
-                    let shell_completion_result = ShellCompletion::new(data_str.to_string());
-
-                    self.handler
-                        .on_completion_result_received(shell_completion_result);
-                }
-                Some(bytes) if bytes.starts_with(WARP_COMPLETIONS_MATCH_UPDATE_METADATA) => {
-                    let Ok(parameter) = String::from_utf8(bytes.to_vec()) else {
-                        log::warn!(
-                            "Unable to convert update completions match parameter into a string"
-                        );
-                        return;
+                    let results = if *kind == WARP_COMPLETIONS_UNAMBIGUOUS_BYTE {
+                        ShellCompletion::from_encoded_buffers(encoded)
+                    } else {
+                        ShellCompletion::from_encoded_candidates(encoded)
                     };
-
-                    // Read out the payload for the OSC (stored in the 3rd parameter).
-                    let Some(data_str) = params
-                        .get(2)
-                        .map(|osc_data| String::from_utf8_lossy(osc_data))
-                    else {
-                        log::warn!(
-                            "Warp completions match metadata OSC marker did not contain payload"
-                        );
-                        return;
-                    };
-
-                    // Determine which field we are trying to update.
-                    match &parameter[2..] {
-                        "description" => {
-                            self.handler.update_last_completion_result(
-                                ShellCompletionUpdate::Description {
-                                    value: data_str.into(),
-                                },
-                            );
+                    match results {
+                        Ok(results) => {
+                            for result in results {
+                                let result = if *kind == WARP_COMPLETIONS_UNAMBIGUOUS_BYTE {
+                                    let number = |index: usize| {
+                                        params
+                                            .get(index)
+                                            .and_then(|bytes| str::from_utf8(bytes).ok())
+                                            .and_then(|value| value.parse::<usize>().ok())
+                                    };
+                                    let (
+                                        Some(confirmation @ 0..=1),
+                                        Some(matches),
+                                        Some(lines),
+                                        Some(rows_first @ 0..=1),
+                                        Some(single_column @ 0..=1),
+                                    ) = (number(3), number(4), number(5), number(6), number(7))
+                                    else {
+                                        log::warn!("Invalid native completion list metadata");
+                                        return;
+                                    };
+                                    result.into_unambiguous(NativeCompletionListInfo {
+                                        requires_confirmation: confirmation == 1,
+                                        matches,
+                                        lines,
+                                        rows_first: rows_first == 1,
+                                        single_column: single_column == 1,
+                                    })
+                                } else {
+                                    result
+                                };
+                                self.handler.on_completion_result_received(result);
+                            }
                         }
-                        _ => {
-                            log::warn!("Invalid Warp OSC marker parameter for completions match metadata: {parameter}");
-                        }
+                        Err(error) => log::warn!("Invalid shell completion buffers: {error}"),
                     }
                 }
                 Some(&WARP_COMPLETIONS_PROMPT_BYTE) => {
                     self.handler.send_completions_prompt();
                 }
                 _ => {
-                    log::warn!("Received a Warp OSC completions marker missing required param.");
+                    log::warn!("Unsupported or missing shell completion OSC command");
                 }
             },
 

@@ -189,7 +189,7 @@ warp_isolation_platform.workspace = true
 notify-debouncer-full.workspace = true
 rustls.workspace = true
 sysinfo.workspace = true
-warp-command-signatures = { workspace = true, features = ["embed-signatures"] }
+warp-completion-metadata.workspace = true
 is_executable = "1.0.1"
 gethostname = "1.1.0"
 watcher.workspace = true

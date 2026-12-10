@@ -1215,6 +1215,8 @@ pub enum PropagateAndNoOpNavigationKeys {
 
 #[derive(Clone, Copy, Default)]
 pub enum PropagateHorizontalNavigationKeys {
+    /// Propagate without moving the editor cursor, for a parent-owned selection grid.
+    AlwaysAndNoOp,
     /// Always propagate horizontal navigation keys to parent
     Always,
     /// Only propagate when cursor is at buffer boundaries (start for left, end for right)
@@ -5459,7 +5461,8 @@ impl EditorView {
     /// to the parent View
     fn should_propagate_rightward_navigation(&self, ctx: &mut ViewContext<Self>) -> bool {
         match self.propagate_horizontal_navigation_keys {
-            PropagateHorizontalNavigationKeys::Always => true,
+            PropagateHorizontalNavigationKeys::Always
+            | PropagateHorizontalNavigationKeys::AlwaysAndNoOp => true,
             PropagateHorizontalNavigationKeys::Never => false,
             PropagateHorizontalNavigationKeys::AtBoundary => {
                 self.single_cursor_at_buffer_end(/* respect_line_cap */ false, ctx)
@@ -5521,6 +5524,12 @@ impl EditorView {
         if self.can_edit(ctx) {
             if self.should_propagate_rightward_navigation(ctx) {
                 ctx.emit(Event::Navigate(NavigationKey::Right));
+                if matches!(
+                    self.propagate_horizontal_navigation_keys,
+                    PropagateHorizontalNavigationKeys::AlwaysAndNoOp
+                ) {
+                    return;
+                }
             }
             self.move_right(/* stop at line end */ false, ctx);
         }
@@ -7104,7 +7113,16 @@ impl TypedActionView for EditorView {
             Escape => self.escape(ctx),
             Up => self.up(ctx),
             Down => self.down(ctx),
-            Left => self.move_left(/* stop at line start */ false, ctx),
+            Left => {
+                if matches!(
+                    self.propagate_horizontal_navigation_keys,
+                    PropagateHorizontalNavigationKeys::AlwaysAndNoOp
+                ) {
+                    ctx.emit(Event::Navigate(NavigationKey::Left));
+                } else {
+                    self.move_left(/* stop at line start */ false, ctx);
+                }
+            }
             Right => self.right(ctx),
             Home => self.cursor_home(ctx),
             End => self.cursor_end(ctx),

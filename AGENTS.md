@@ -3,7 +3,7 @@
 ## Product scope
 
 - Keep terminal sessions, shell integration, blocks, command history, tabs, panes, session restoration, themes, keybindings, tab configs, and third-party CLI-agent integration working.
-- Command completion uses the Rust engine and bundled command-signature catalog. The experimental JavaScript completion engine and its plugin host are removed.
+- Zsh command completion uses the running shell's completion system and user-installed completion functions, displayed in the terminal completion popup. The bundled command-signature catalog, its generators, and the experimental JavaScript completion engine are removed. Other shells retain generic command and path suggestions.
 - Shell integration applies to shells Warper starts for windows, tabs, and panes. Subshell, SSH, and container Warpify integration, remote installation flows, and built-in SSH uploads are removed under [WARPER-019](specs/WARPER-019/PRODUCT.md). Commands entering those environments run as ordinary terminal programs.
 - Built-in file editing, the file explorer, notebooks, repository file search, workflows, environment collections, and launch configs are removed under [WARPER-017](specs/WARPER-017/PRODUCT.md). Preserve tab configs, their worktree helpers, and external file opening.
 - Built-in AI, model providers, MCP management, agent orchestration, and the diff review viewer/editor are removed. Git diff statistics remain passive terminal metadata.
@@ -51,6 +51,12 @@ Use the pinned toolchain in `rust-toolchain.toml`.
 - `rumdl check <file>`: changed Markdown files.
 
 Run checks that exercise the changed behavior, including compilation, relevant tests, and applicable formatting and lint checks. Use CI for platform-specific validation. Report the checks run and their results.
+
+For shell input and completion changes, run UI tests on a real display with the selected Zsh configuration using `WARP_INTEGRATION_TEST_ZSHRC`. Run `test_native_zsh_completions_user_configuration` and `test_native_zsh_tab_interactions_user_configuration` with Oh My Zsh enabled and isolated history, caches, and app state. Compare folder, subfolder, flag, and repeated-Tab behavior with plain Zsh inside Warper. Verify buffer text, selection, acceptance without execution, text alignment, and a closed popup before Tab when automatic opening is disabled. Inspect the screenshots.
+
+Run `test_native_zsh_pending_completions_user_configuration` to verify Escape against delayed responses and ordered rapid Tab/Enter presses. Keep the corresponding hermetic tests in CI.
+
+For large completion lists, run `test_native_zsh_large_list_user_configuration`. Check the actual confirmation question, both y/n responses, the unchanged command after declining, multiple columns, arrow navigation, and scrolling the final candidate into view. Capture the native Zsh prompt and listing as a visual reference. Check that two-match menus fit their contents in one column and that `ls -` lists option descriptions vertically after confirmation; compare the description text with plain Zsh.
 
 ## Specs and collaboration
 
