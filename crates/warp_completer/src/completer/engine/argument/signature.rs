@@ -2,7 +2,7 @@ use std::{borrow::Cow, collections::HashMap};
 
 use itertools::Itertools;
 use smol_str::SmolStr;
-use warp_command_signatures::{
+use warp_completion_metadata::{
     Argument, ArgumentType, DynamicCompletionData, Generator, GeneratorProcess, Signature,
     Template, TemplateFilter, TemplateType,
 };
@@ -756,11 +756,11 @@ fn shell_command<'a>(
     command_env_vars: &[String],
 ) -> Cow<'a, str> {
     let shell = if cfg!(windows) && FeatureFlag::RunGeneratorsWithCmdExe.is_enabled() {
-        warp_command_signatures::Shell::CmdExe
+        warp_completion_metadata::Shell::CmdExe
     } else {
         match shell_family {
-            ShellFamily::Posix => warp_command_signatures::Shell::Posix,
-            ShellFamily::PowerShell => warp_command_signatures::Shell::Powershell,
+            ShellFamily::Posix => warp_completion_metadata::Shell::Posix,
+            ShellFamily::PowerShell => warp_completion_metadata::Shell::Powershell,
         }
     };
 
@@ -800,10 +800,10 @@ fn filter_path_suggestions<'a>(
         .collect()
 }
 
-impl From<warp_command_signatures::Suggestion> for Suggestion {
-    /// Convert the `warp_command_signatures::Suggestion`s (which are meant to map
+impl From<warp_completion_metadata::Suggestion> for Suggestion {
+    /// Convert the `warp_completion_metadata::Suggestion`s (which are meant to map
     /// 1:1 to the `completer::Suggestion`s)
-    fn from(suggestion: warp_command_signatures::Suggestion) -> Self {
+    fn from(suggestion: warp_completion_metadata::Suggestion) -> Self {
         let exact_string: SmolStr = suggestion.exact_string.into();
         let display = suggestion
             .display_name
@@ -812,6 +812,7 @@ impl From<warp_command_signatures::Suggestion> for Suggestion {
         Self {
             display,
             replacement: exact_string,
+            cursor_offset: None,
             description: suggestion.description,
             suggestion_type: SuggestionType::Argument,
             priority: suggestion.priority.into(),
@@ -823,9 +824,9 @@ impl From<warp_command_signatures::Suggestion> for Suggestion {
     }
 }
 
-impl From<Suggestion> for warp_command_signatures::Suggestion {
-    fn from(suggestion: Suggestion) -> warp_command_signatures::Suggestion {
-        warp_command_signatures::Suggestion {
+impl From<Suggestion> for warp_completion_metadata::Suggestion {
+    fn from(suggestion: Suggestion) -> warp_completion_metadata::Suggestion {
+        warp_completion_metadata::Suggestion {
             exact_string: suggestion.display.as_ref().into(),
             description: suggestion.description,
             priority: suggestion.priority.into(),

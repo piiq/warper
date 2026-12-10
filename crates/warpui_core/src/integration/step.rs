@@ -412,6 +412,7 @@ impl TestStep {
             // missing arrow and function keys).
             let chars = match (&keystroke, keystroke.key.as_str()) {
                 (Keystroke { ctrl: true, .. }, "c") => "\u{3}".to_string(),
+                (Keystroke { ctrl: true, .. }, "u") => "\u{15}".to_string(),
                 (_, "enter") => "\r".to_string(),
                 (Keystroke { shift: true, .. }, "tab") => "\u{19}".to_string(),
                 (_, "tab") => "\t".to_string(),

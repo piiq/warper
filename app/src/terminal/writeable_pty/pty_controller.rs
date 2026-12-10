@@ -59,17 +59,12 @@ enum PtyWrite {
 enum NativeShellCompletionsState {
     AwaitingPrompt {
         buffer_text: String,
+        cursor_position: usize,
         results_tx: async_channel::Sender<Vec<ShellCompletion>>,
     },
     AwaitingResults {
         results_tx: async_channel::Sender<Vec<ShellCompletion>>,
     },
-}
-
-impl NativeShellCompletionsState {
-    fn is_awaiting_prompt(&self) -> bool {
-        matches!(self, Self::AwaitingPrompt { .. })
-    }
 }
 
 enum TmuxControlMode {
@@ -169,10 +164,12 @@ impl<T: EventLoopSender> PtyController<T> {
                     return;
                 };
                 let _ = block_on(results_tx.send(data.clone()));
+                me.execute_next_queued_write(ctx);
             }
             ModelEvent::SendCompletionsPrompt => {
                 let Some(NativeShellCompletionsState::AwaitingPrompt {
                     buffer_text,
+                    cursor_position,
                     results_tx,
                 }) = me.in_flight_native_completions_state.take() else {
                     log::warn!("Received SendCompletionsPrompt event but didn't have a prompt to send!");
@@ -180,7 +177,12 @@ impl<T: EventLoopSender> PtyController<T> {
                 };
                 me.in_flight_native_completions_state = Some(NativeShellCompletionsState::AwaitingResults { results_tx });
 
-                let mut bytes = buffer_text.into_bytes();
+                // ZLE's tty flags can translate LF to CR during `read`. Send
+                // escaped bytes so multiline input reaches zsh unchanged.
+                let mut bytes = format!("{cursor_position};").into_bytes();
+                bytes.extend(buffer_text.as_bytes().iter()
+                    .map(|byte| format!("\\x{byte:02x}"))
+                    .collect::<String>().into_bytes());
                 // We use the EOT character to signal the end of the prompt.
                 bytes.push(escape_sequences::C0::EOT);
 
@@ -194,9 +196,8 @@ impl<T: EventLoopSender> PtyController<T> {
                     ctx,
                 );
 
-                // Now that we've provided the prompt, we can start executing
-                // other queued writes.
-                me.execute_next_queued_write(ctx);
+                // Keep queued writes blocked until zsh has finished completing
+                // and cleared its temporary input buffer.
             }
             _ => (),
         });
@@ -353,9 +354,8 @@ impl<T: EventLoopSender> PtyController<T> {
     /// enqueue writes for later.
     fn can_write_to_pty(&self, ctx: &mut ModelContext<Self>) -> bool {
         self.line_editor_status.as_ref(ctx).is_line_editor_active()
-            // If we're in the middle of a native completions request, we should not send any more
-            // writes to the shell until we've sent the string to complete.
-            && !self.in_flight_native_completions_state.as_ref().is_some_and(|state| state.is_awaiting_prompt())
+            // A completion request owns the shell until its results arrive.
+            && self.in_flight_native_completions_state.is_none()
     }
 
     /// Executes the next queued `PtyWrite`, if able.
@@ -644,10 +644,10 @@ impl<T: EventLoopSender> PtyController<T> {
             PtyWrite::RunNativeShellCompletions(state) => {
                 self.in_flight_native_completions_state = Some(state);
 
-                // Send a ^Y control code to trigger the right bindkey.  We
+                // Send our private sequence to trigger the completion widget. We
                 // then wait for an OSC-based signal from the shell before we
                 // send the text that needs to be completed.
-                let bytes = vec![0x19_u8];
+                let bytes = b"\x1b[9280~".to_vec();
                 (bytes.into(), false, None, false)
             }
         };
@@ -703,6 +703,7 @@ impl<T: EventLoopSender> PtyController<T> {
     pub fn run_native_shell_completions(
         &mut self,
         buffer_text: String,
+        cursor_position: usize,
         results_tx: async_channel::Sender<Vec<ShellCompletion>>,
         ctx: &mut ModelContext<Self>,
     ) {
@@ -715,6 +716,7 @@ impl<T: EventLoopSender> PtyController<T> {
             .push_back(PtyWrite::RunNativeShellCompletions(
                 NativeShellCompletionsState::AwaitingPrompt {
                     buffer_text,
+                    cursor_position,
                     results_tx,
                 },
             ));

@@ -38,10 +38,10 @@ fn test_priority_comparison() {
 }
 
 /// Test that we can correctly convert from the new  Priority to the original as defined in
-/// `warp_command_signatures`.
+/// `warp_completion_metadata`.
 #[test]
 fn test_new_to_old_priority() {
-    use warp_command_signatures::{Importance, Order, Priority as OldPriority};
+    use warp_completion_metadata::{Importance, Order, Priority as OldPriority};
     assert_eq!(
         OldPriority::from(Priority::new(MIN_PRIORITY)),
         OldPriority::Global(Importance::Less(Order(1))),
@@ -79,10 +79,10 @@ fn test_new_to_old_priority() {
 }
 
 /// Test that we can correctly convert from the old Priority as definined in
-/// `warp_command_signatures` to the new Priority.
+/// `warp_completion_metadata` to the new Priority.
 #[test]
 fn test_old_to_new_priority() {
-    use warp_command_signatures::{Importance, Order, Priority as OldPriority};
+    use warp_completion_metadata::{Importance, Order, Priority as OldPriority};
 
     assert_eq!(
         Priority::from(OldPriority::Global(Importance::Less(Order(1)))),

@@ -7,15 +7,12 @@ use warpui::color::ColorU;
 
 use super::dcs_hooks::*;
 use super::ProcessorInput;
-use crate::terminal::model::completions::{ShellCompletion, ShellCompletionUpdate};
+use crate::terminal::model::completions::ShellCompletion;
 use crate::terminal::model::image_map::StoredImageMetadata;
 use crate::terminal::model::iterm_image::{ITermImage, ITermImageMetadata};
 use crate::terminal::model::kitty::{KittyAction, KittyChunk, KittyResponse};
 use crate::terminal::model::session::SessionId;
-use crate::terminal::model::{
-    completions::ShellData as CompletionsShellData, index::VisibleRow, selection::ScrollDelta,
-    tmux::ControlModeEvent,
-};
+use crate::terminal::model::{index::VisibleRow, selection::ScrollDelta, tmux::ControlModeEvent};
 
 /// Trait to be implemented by model objects that handle pty output. The
 /// ansi::Performer (our pty output parser) delegates handling of specific
@@ -297,24 +294,13 @@ pub trait Handler {
     /// the string to run completions for.
     fn send_completions_prompt(&mut self) {}
 
-    /// Callback to handle the OSC for starting completions.
-    ///
-    /// Depending on the output format, subsequent data from the PTY will be
-    /// considered as completions output.
-    fn start_completions_output(&mut self, _format: CompletionsShellData) {}
+    /// Starts a batch of native shell completion results.
+    fn start_completions_output(&mut self) {}
 
-    /// Callback to handle the OSC for finishing completions.
-    ///
-    /// Marks the end of the in-band command output payload.
+    /// Completes the batch and delivers its results.
     fn end_completions_output(&mut self) {}
 
-    /// Callback invoked when we've received a _typed_ native completion result from the shell.
-    /// This is a noop if we are in "raw" completions mode.
     fn on_completion_result_received(&mut self, _completion_result: ShellCompletion) {}
-
-    /// Update the last completion result with the metadata in [`ShellCompletionUpdate`].
-    /// This is a noop if we are in "raw" completions mode.
-    fn update_last_completion_result(&mut self, _completion_update: ShellCompletionUpdate) {}
 
     /// Callback to handle the OSC to start receiving an iTerm image.
     /// This will either be a MultipartFile or File (legacy).

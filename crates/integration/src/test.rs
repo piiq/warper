@@ -9,6 +9,7 @@ mod history;
 mod input;
 mod keyboard_protocol;
 mod move_tab;
+mod native_completions;
 mod pane_restoration;
 mod plain_shell;
 #[cfg(target_os = "macos")]
@@ -31,6 +32,7 @@ pub use history::*;
 pub use input::*;
 pub use keyboard_protocol::*;
 pub use move_tab::*;
+pub use native_completions::*;
 pub use pane_restoration::*;
 pub use plain_shell::*;
 #[cfg(target_os = "macos")]

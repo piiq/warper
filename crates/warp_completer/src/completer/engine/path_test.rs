@@ -1,4 +1,4 @@
-use warp_command_signatures::IconType;
+use warp_completion_metadata::IconType;
 
 use crate::completer::testing::MockPathCompletionContext;
 

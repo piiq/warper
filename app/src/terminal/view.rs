@@ -1023,6 +1023,7 @@ pub enum Event {
 
     RunNativeShellCompletions {
         buffer_text: String,
+        cursor_position: usize,
         results_tx: async_channel::Sender<Vec<ShellCompletion>>,
     },
     OpenThemeChooser,
@@ -2333,7 +2334,7 @@ impl TerminalView {
         self.sessions.as_ref(ctx)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "integration_tests"))]
     pub fn model_event_dispatcher(&self) -> &ModelHandle<ModelEventDispatcher> {
         &self.model_events_handle
     }
@@ -10589,10 +10590,12 @@ impl TypedActionView for TerminalView {
             }
             RunNativeShellCompletions {
                 buffer_text,
+                cursor_position,
                 results_tx,
             } => {
                 ctx.emit(Event::RunNativeShellCompletions {
                     buffer_text: buffer_text.clone(),
+                    cursor_position: *cursor_position,
                     results_tx: results_tx.clone(),
                 });
             }

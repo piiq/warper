@@ -108,6 +108,18 @@ fn register_tests() -> HashMap<&'static str, BoxedBuilderFn> {
 
     // Add new tests here
     register_test!(test_single_command);
+    register_test!(test_native_zsh_completions_use_user_compdefs);
+    register_test!(test_native_zsh_completions_preserve_paths);
+    register_test!(test_native_zsh_completions_empty_then_menu);
+    register_test!(test_native_zsh_pending_completions);
+    #[cfg(unix)]
+    register_test!(test_native_zsh_pending_completions_user_configuration);
+    #[cfg(unix)]
+    register_test!(test_native_zsh_completions_user_configuration);
+    #[cfg(unix)]
+    register_test!(test_native_zsh_tab_interactions_user_configuration);
+    #[cfg(unix)]
+    register_test!(test_native_zsh_large_list_user_configuration);
     register_test!(test_plain_subshell_returns_to_integrated_shell);
     #[cfg(unix)]
     register_test!(test_ssh_runs_without_integration_wrapper);

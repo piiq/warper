@@ -55,32 +55,32 @@ impl PartialOrd for Priority {
     }
 }
 
-impl From<warp_command_signatures::Priority> for Priority {
-    fn from(value: warp_command_signatures::Priority) -> Self {
+impl From<warp_completion_metadata::Priority> for Priority {
+    fn from(value: warp_completion_metadata::Priority) -> Self {
         match value {
-            warp_command_signatures::Priority::Global(importance)
-            | warp_command_signatures::Priority::Local(importance) => match importance {
-                warp_command_signatures::Importance::More(order) => Self::new(order.0 as i32),
-                warp_command_signatures::Importance::Less(order) => {
+            warp_completion_metadata::Priority::Global(importance)
+            | warp_completion_metadata::Priority::Local(importance) => match importance {
+                warp_completion_metadata::Importance::More(order) => Self::new(order.0 as i32),
+                warp_completion_metadata::Importance::Less(order) => {
                     Self::new(-(101 - order.0 as i32))
                 }
             },
-            warp_command_signatures::Priority::Default => Priority::default(),
+            warp_completion_metadata::Priority::Default => Priority::default(),
         }
     }
 }
 
-impl From<Priority> for warp_command_signatures::Priority {
+impl From<Priority> for warp_completion_metadata::Priority {
     fn from(value: Priority) -> Self {
         match value.cmp(&Priority::default()) {
-            Ordering::Less => warp_command_signatures::Priority::Global(
-                warp_command_signatures::Importance::Less(warp_command_signatures::Order(
+            Ordering::Less => warp_completion_metadata::Priority::Global(
+                warp_completion_metadata::Importance::Less(warp_completion_metadata::Order(
                     101 - value.value().unsigned_abs(),
                 )),
             ),
-            Ordering::Equal => warp_command_signatures::Priority::default(),
-            Ordering::Greater => warp_command_signatures::Priority::Global(
-                warp_command_signatures::Importance::More(warp_command_signatures::Order(
+            Ordering::Equal => warp_completion_metadata::Priority::default(),
+            Ordering::Greater => warp_completion_metadata::Priority::Global(
+                warp_completion_metadata::Importance::More(warp_completion_metadata::Order(
                     value.value().unsigned_abs(),
                 )),
             ),

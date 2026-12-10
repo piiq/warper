@@ -15,7 +15,7 @@ use std::hash::{Hash, Hasher};
 use async_recursion::async_recursion;
 use itertools::Itertools;
 use smol_str::SmolStr;
-use warp_command_signatures::IconType;
+use warp_completion_metadata::IconType;
 
 use crate::parsers::simple::parse_for_completions;
 use crate::{completer::describe::OptionCaseSensitivity, parsers::classify_command};
@@ -36,6 +36,8 @@ pub struct Suggestion {
     // 2. They get cloned frequently, and clone is O(1) for SmolStr.
     pub display: SmolStr,
     pub replacement: SmolStr,
+    /// Cursor byte offset within a replacement supplied by the shell.
+    pub cursor_offset: Option<usize>,
 
     pub description: Option<String>,
     pub suggestion_type: SuggestionType,
@@ -62,6 +64,7 @@ impl Suggestion {
         Self {
             display: display_text.into(),
             replacement: replacement_text.into(),
+            cursor_offset: None,
             description,
             suggestion_type,
             priority,
@@ -83,6 +86,7 @@ impl Suggestion {
         Self {
             display: name.clone(),
             replacement: name,
+            cursor_offset: None,
             description,
             suggestion_type,
             priority,
@@ -103,6 +107,7 @@ impl Suggestion {
         Self {
             display: display_text.into(),
             replacement: replacement_text,
+            cursor_offset: None,
             description: Some(description),
             suggestion_type: SuggestionType::Command(TopLevelCommandCaseSensitivity::CaseSensitive),
             priority,
@@ -196,7 +201,7 @@ impl MatchedSuggestion {
 pub enum MatchRequirement {
     /// For an option to be recognized, its whole name must be spelled out.
     EntireName,
-    /// This variant signifies [`warp_command_signatures::ParserDirectives::flags_match_unique_prefix`]
+    /// This variant signifies [`warp_completion_metadata::ParserDirectives::flags_match_unique_prefix`]
     /// being `true`. Only a prefix which is long enough to make the intended option unambiguous is
     /// needed.
     UniquePrefixOnly,
@@ -306,7 +311,11 @@ impl SuggestionResults {
         // to avoid calling count() on each suggestion, which is linear time.
         // e.g. If query is "a/b/c" then query_len will be 1 since we only take
         // "c" because it's after the last slash and it is 1 character long.
-        let original_query_len = query.chars().count();
+        let original_query_len = if self.match_strategy == MatchStrategy::Shell {
+            0
+        } else {
+            query.chars().count()
+        };
         let file_query = query
             .rsplit_once(path_separators)
             .map_or(query, |(_, after_last_slash)| after_last_slash);

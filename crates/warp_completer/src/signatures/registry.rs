@@ -5,7 +5,7 @@ use itertools::Itertools;
 use memo_map::MemoMap;
 
 use std::collections::HashMap;
-use warp_command_signatures::{Argument, DynamicCompletionData, IsArgumentOptional, Signature};
+use warp_completion_metadata::{Argument, DynamicCompletionData, IsArgumentOptional, Signature};
 
 pub enum SignatureResult<'a> {
     /// Successfully parsed the signature. We are returning the signature at the token to complete on.
@@ -14,55 +14,6 @@ pub enum SignatureResult<'a> {
     NeedAliasExpansion(String),
     /// Couldn't find a signature.
     None,
-}
-
-type SignatureLookupFn = dyn 'static + Send + Sync + Fn(&str) -> Option<Signature>;
-
-/// A simple structure to cache parsed command signatures.  These are stored as
-/// JSON, so this makes it easy for us to lazily load and parse the JSON when
-/// a command signature is needed, and only need to do that parsing work once
-/// per signature per run of the program.
-struct SignatureCache {
-    /// A function that, given the name of a command, returns the [`Signature`]
-    /// for it.  Should return None if there is no signature available for the
-    /// given command.
-    lookup_fn: Box<SignatureLookupFn>,
-    /// A map from command name to the signature for the command, if any.  The
-    /// use of [`MemoMap`] here allows us to safely return references to the
-    /// contained signatures (as the map internally is an append-only
-    /// structure).  This stores an `Option<Signature>` in order to also store
-    /// our knowledge of commands for which we do _not_ have a signature.
-    signatures: MemoMap<String, Option<Signature>>,
-}
-
-impl SignatureCache {
-    fn new(lookup_fn: Box<SignatureLookupFn>) -> Self {
-        Self {
-            lookup_fn,
-            signatures: Default::default(),
-        }
-    }
-
-    fn get(&self, command: &str) -> Option<&Signature> {
-        let command = if cfg!(windows) {
-            command.trim_end_matches(".exe")
-        } else {
-            command
-        };
-        let command = command.to_lowercase();
-        self.signatures
-            .get_or_insert(&command, || (self.lookup_fn)(&command))
-            .as_ref()
-    }
-
-    /// Inserts the given `Signature` into the underlying map, keyed by `Signature::name`.
-    ///
-    /// If there is already a cached value for the given `Signature::name`, this is a no-op (even
-    /// if the cached value is `None`).
-    fn insert(&self, signature: Signature) {
-        self.signatures
-            .insert(signature.name.to_lowercase(), Some(signature));
-    }
 }
 
 /// This is a wrapper around a HashMap<String, T> to enforce the invariant that all keys must be
@@ -105,33 +56,25 @@ impl<T> FromIterator<(String, T)> for CaseInsensitiveHashMap<T> {
 }
 
 pub struct CommandRegistry {
-    signatures: SignatureCache,
+    signatures: MemoMap<String, Signature>,
     dynamic_completion_data: CaseInsensitiveHashMap<DynamicCompletionData>,
 }
 
 impl CommandRegistry {
-    pub(super) fn new<F>(
-        signature_lookup_fn: F,
+    pub(super) fn new(
         dynamic_completion_data: HashMap<String, DynamicCompletionData>,
-    ) -> CommandRegistry
-    where
-        F: 'static + Send + Sync + Fn(&str) -> Option<Signature>,
-    {
+    ) -> CommandRegistry {
         CommandRegistry {
-            signatures: SignatureCache::new(Box::new(signature_lookup_fn)),
+            signatures: MemoMap::new(),
             dynamic_completion_data: dynamic_completion_data.into_iter().collect(),
         }
     }
 
     pub fn registered_commands(&self) -> impl Iterator<Item = &str> {
-        // Note we need to collect the keys because MemoMap uses a mutex under the hood to control
-        // access to the underlying signature data. This means the mutex is locked as long as the
-        // iterator returned from `keys()` lives, which means we need to collect keys into a vec
-        // and return an owned iterator.
+        // Collect keys before further lookups; MemoMap's iterator holds its lock.
         self.signatures
-            .signatures
             .iter()
-            .filter_map(|(key, signature)| signature.as_ref().map(|_| key.as_str()))
+            .map(|(key, _)| key.as_str())
             .collect::<Vec<_>>()
             .into_iter()
     }
@@ -172,7 +115,7 @@ impl CommandRegistry {
 
         let is_last_token = tokens.len() - 1 == current_index;
 
-        let replacement_signature = self.signatures.get(token).map(|signature| {
+        let replacement_signature = self.signature(token).map(|signature| {
             (
                 signature,
                 self.dynamic_completion_data.get(signature.name()),
@@ -193,14 +136,12 @@ impl CommandRegistry {
         context: &dyn CompletionContext,
     ) -> SignatureResult<'_> {
         let found_signature = tokens.first().and_then(|command| {
-            let command = if cfg!(windows) {
-                command.trim_end_matches(".exe")
-            } else {
-                command
-            };
-            self.signatures
-                .get(command)
-                .map(|signature| (signature, self.dynamic_completion_data.get(command)))
+            self.signature(command).map(|signature| {
+                (
+                    signature,
+                    self.dynamic_completion_data.get(signature.name()),
+                )
+            })
         });
 
         let Some((signature, mut dynamic_completion_data)) = found_signature else {
@@ -325,8 +266,7 @@ impl CommandRegistry {
 
         // Find the top level signature.
         let (signature, mut dynamic_completion_data) = self
-            .signatures
-            .get(first_token)
+            .signature(first_token)
             .map(|signature| (signature, self.dynamic_completion_data.get(first_token)))?;
 
         // Signature lookup is case-insensitive. However, sometimes we need to treat the lookup as
@@ -406,16 +346,18 @@ impl CommandRegistry {
     }
 
     pub fn signature(&self, name: &str) -> Option<&Signature> {
-        self.signatures.get(name)
+        let name = if cfg!(windows) {
+            name.trim_end_matches(".exe")
+        } else {
+            name
+        };
+        self.signatures.get(&name.to_lowercase())
     }
 
-    /// Registers the given `Signature`.
-    ///
-    /// Note the underlying map caches the lookup result for a given signature (regardless of
-    /// whether or not it is `Some` or `None`), which means that if there is already a cached
-    /// `None` value for the command corresponding to this signature, this is a no-op.
+    /// Existing registrations are retained so borrowed signature references stay valid.
     pub fn register_signature(&self, signature: Signature) {
-        self.signatures.insert(signature);
+        self.signatures
+            .insert(signature.name.to_lowercase(), signature);
     }
 }
 
@@ -480,9 +422,9 @@ fn classify_token<'a>(
 
 /// Finds an option by exact name match against the token.
 fn find_option_by_name<'a>(
-    options: &'a [warp_command_signatures::Opt],
+    options: &'a [warp_completion_metadata::Opt],
     token: &str,
-) -> Option<&'a warp_command_signatures::Opt> {
+) -> Option<&'a warp_completion_metadata::Opt> {
     options
         .iter()
         .find(|option| option.exact_string.iter().any(|s| s == token))

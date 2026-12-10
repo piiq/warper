@@ -12,6 +12,24 @@ use super::integration_tests;
 integration_tests! {
     // Test command execution works.
     test_single_command,
+    // Native completion widgets and user compdefs require zsh.
+    test_native_zsh_completions_use_user_compdefs,
+    test_native_zsh_completions_preserve_paths,
+    test_native_zsh_completions_empty_then_menu,
+    test_native_zsh_pending_completions,
+    #[cfg(unix)]
+    #[ignore = "Requires WARP_INTEGRATION_TEST_ZSHRC and a real display"]
+    test_native_zsh_pending_completions_user_configuration,
+    // Manual visual coverage requires an explicitly selected local zshrc.
+    #[cfg(unix)]
+    #[ignore = "Requires WARP_INTEGRATION_TEST_ZSHRC and a real display"]
+    test_native_zsh_completions_user_configuration,
+    #[cfg(unix)]
+    #[ignore = "Requires WARP_INTEGRATION_TEST_ZSHRC and a real display"]
+    test_native_zsh_tab_interactions_user_configuration,
+    #[cfg(unix)]
+    #[ignore = "Requires WARP_INTEGRATION_TEST_ZSHRC and a real display"]
+    test_native_zsh_large_list_user_configuration,
     // Entered shells use ordinary terminal input and return to integrated command input.
     test_plain_subshell_returns_to_integrated_shell,
     // Shell startup must leave SSH resolution and user-supplied arguments unchanged.

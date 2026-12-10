@@ -3,16 +3,19 @@ mod cli_agent;
 mod common;
 pub mod decorations;
 mod history_suggestions;
+mod native_completions;
 mod suggestions_mode_menu;
 pub mod suggestions_mode_model;
 mod terminal;
 
 use self::history_suggestions::is_command_valid;
+use self::native_completions::NativeCompletionInput;
 use crate::context_chips::spacing;
 use crate::pane_group::focus_state::PaneFocusHandle;
 use crate::prompt::editor_modal::OpenSource as PromptEditorOpenSource;
 use crate::suggestions::ignored_suggestions_model::{IgnoredSuggestionsModel, SuggestionType};
 use crate::terminal::cli_agent_footer::{AgentInputFooter, AgentInputFooterEvent};
+use crate::terminal::model::completions::NativeCompletionListInfo;
 
 use crate::terminal::cli_agent_sessions::plugin_manager::PluginModalKind;
 use crate::terminal::cli_agent_sessions::{
@@ -76,7 +79,6 @@ use crate::{
 
 #[cfg(feature = "local_fs")]
 use diesel::SqliteConnection;
-use futures::FutureExt as _;
 use itertools::Itertools;
 use ordered_float::Float;
 
@@ -97,14 +99,13 @@ use crate::editor::NavigationKey;
 use warp_completer::{
     completer::{
         self, CompleterOptions, CompletionContext, CompletionsFallbackStrategy, Description, Match,
-        MatchStrategy, MatchType, PathSeparators, SuggestionResults,
+        MatchStrategy, MatchType, MatchedSuggestion, PathSeparators, SuggestionResults,
     },
     meta::{HasSpan, Spanned},
     parsers::{simple::command_at_cursor_position, LiteCommand},
     signatures::CommandRegistry,
 };
 use warp_core::ui::theme::color::internal_colors;
-use warp_core::user_preferences::GetUserPreferences as _;
 use warp_util::path::ShellFamily;
 use warpui::{
     accessibility::{AccessibilityContent, ActionAccessibilityContent, WarpA11yRole},
@@ -394,6 +395,8 @@ pub enum Event {
 
 #[derive(Clone, Debug)]
 pub enum InputAction {
+    AnswerNativeCompletionConfirmation(bool),
+    ReplayNativeCompletionKeys(Vec<NativeCompletionKey>),
     FocusInputBox,
     CtrlR,
     CtrlD,
@@ -652,6 +655,8 @@ pub struct Input {
     has_pending_command: bool,
     last_word_insertion: LastWordInsertion,
     completions_abort_handle: Option<AbortHandle>,
+    native_completion_preview: Option<(String, usize)>,
+    native_completion_pending: Option<PendingNativeCompletion>,
     decorations_future_handle: Option<SpawnedFutureHandle>,
     autosuggestions_abort_handle: Option<AbortHandle>,
     pub prompt_render_helper: PromptRenderHelper,
@@ -803,6 +808,18 @@ pub fn init(app: &mut AppContext) {
 pub enum CompletionsTrigger {
     Keybinding,
     AsYouType,
+}
+
+#[derive(Clone, Debug)]
+pub enum NativeCompletionKey {
+    Tab,
+    Enter,
+}
+
+struct PendingNativeCompletion {
+    buffer: String,
+    cursor: usize,
+    keys: Vec<NativeCompletionKey>,
 }
 
 /// Represents whether a command is currently being executed.
@@ -1096,6 +1113,8 @@ impl Input {
             decorations_future_handle: None,
             autosuggestions_abort_handle: None,
             completions_abort_handle: None,
+            native_completion_preview: None,
+            native_completion_pending: None,
             menu_positioning_provider,
             prompt_render_helper,
             prompt_type: current_prompt,
@@ -1237,6 +1256,12 @@ impl Input {
     }
 
     pub fn set_size_info(&mut self, size_info: SizeInfo, ctx: &mut AppContext) {
+        self.input_suggestions.update(ctx, |suggestions, ctx| {
+            suggestions.set_native_width(
+                size_info.pane_width_px().as_f32() - 2. * *TERMINAL_VIEW_PADDING_LEFT,
+                ctx,
+            )
+        });
         self.input_render_state_model_handle
             .update(ctx, |input_render_state_model, _| {
                 input_render_state_model.set_size_info(size_info);
@@ -1695,19 +1720,41 @@ impl Input {
                         });
                     }
                     InputSuggestionsMode::CompletionSuggestions {
-                        replacement_start, ..
+                        replacement_start,
+                        completion_results,
+                        ..
                     } => {
                         let replacement_start = *replacement_start;
-                        if self.is_classic_completions_enabled(ctx) {
+                        let cursor_offset = completion_results
+                            .suggestions
+                            .iter()
+                            .find(|suggestion| suggestion.replacement() == selected_item.text())
+                            .and_then(|suggestion| suggestion.suggestion.cursor_offset);
+                        if completion_results.match_strategy == MatchStrategy::Shell
+                            || self.is_classic_completions_enabled(ctx)
+                        {
+                            if let Some(cursor) = cursor_offset {
+                                self.native_completion_preview =
+                                    Some((selected_item.text().to_owned(), cursor));
+                            }
                             self.editor.update(ctx, |editor, ctx| {
-                                let cursor_end_offset =
-                                    editor.end_byte_index_of_last_selection(ctx);
+                                let cursor_end_offset = if cursor_offset.is_some() {
+                                    ByteOffset::from(editor.buffer_text(ctx).len())
+                                } else {
+                                    editor.end_byte_index_of_last_selection(ctx)
+                                };
                                 editor.select_and_replace(
                                     selected_item.text(),
                                     [ByteOffset::from(replacement_start)..cursor_end_offset],
                                     PlainTextEditorViewAction::CycleCompletionSuggestion,
                                     ctx,
                                 );
+                                if let Some(offset) = cursor_offset {
+                                    editor.select_ranges_by_byte_offset(
+                                        [ByteOffset::from(offset)..ByteOffset::from(offset)],
+                                        ctx,
+                                    );
+                                }
                                 ctx.notify();
                             });
                             ctx.notify();
@@ -1779,11 +1826,19 @@ impl Input {
             InputSuggestionsMode::Closed => false,
             InputSuggestionsMode::HistoryUp { .. } => true,
             InputSuggestionsMode::CompletionSuggestions {
-                replacement_start, ..
+                replacement_start,
+                completion_results,
+                ..
             } => {
+                let cursor_offset = completion_results
+                    .suggestions
+                    .iter()
+                    .find(|candidate| candidate.replacement() == suggestion)
+                    .and_then(|candidate| candidate.suggestion.cursor_offset);
                 self.insert_completion_result_into_editor(
                     suggestion,
                     *replacement_start,
+                    cursor_offset,
                     executing,
                     ctx,
                 );
@@ -1818,11 +1873,27 @@ impl Input {
         self.close_input_suggestions(should_focus_input, ctx);
     }
 
+    fn cancel_pending_completions(&mut self) {
+        self.native_completion_pending = None;
+        if let Some(abort) = self.completions_abort_handle.take() {
+            abort.abort();
+        }
+    }
+
     pub fn close_input_suggestions(
         &mut self,
         should_focus_input: bool,
         ctx: &mut ViewContext<Self>,
     ) {
+        self.cancel_pending_completions();
+        self.editor.update(ctx, |editor, _| {
+            editor.set_propagate_horizontal_navigation_keys(
+                PropagateHorizontalNavigationKeys::AtBoundary,
+            )
+        });
+        self.input_suggestions.update(ctx, |suggestions, ctx| {
+            suggestions.dismiss_native_confirmation(ctx)
+        });
         if !self.suggestions_mode_model.as_ref(ctx).is_closed() {
             self.suggestions_mode_model.update(ctx, |model, ctx| {
                 model.set_mode(InputSuggestionsMode::Closed, ctx)
@@ -2021,6 +2092,19 @@ impl Input {
     }
 
     fn editor_up(&mut self, ctx: &mut ViewContext<Self>) {
+        if self
+            .input_suggestions
+            .as_ref(ctx)
+            .native_confirmation()
+            .is_some()
+        {
+            self.answer_native_completion_confirmation(false, ctx);
+            return;
+        }
+        if self.native_completion_grid_is_active(ctx) {
+            self.navigate_native_completion(0, -1, ctx);
+            return;
+        }
         if CLIAgentSessionsModel::as_ref(ctx).is_input_open(self.terminal_view_id) {
             self.editor.update(ctx, |editor, ctx| editor.move_up(ctx));
             return;
@@ -2063,6 +2147,16 @@ impl Input {
     }
 
     fn editor_escape(&mut self, ctx: &mut ViewContext<Self>) {
+        self.cancel_pending_completions();
+        if self
+            .input_suggestions
+            .as_ref(ctx)
+            .native_confirmation()
+            .is_some()
+        {
+            self.answer_native_completion_confirmation(false, ctx);
+            return;
+        }
         let vim_mode = self.editor.as_ref(ctx).vim_mode(ctx);
         if vim_mode == Some(VimMode::Insert)
             && self.suggestions_mode_model.as_ref(ctx).is_history_up()
@@ -2083,6 +2177,19 @@ impl Input {
     }
 
     fn editor_down(&mut self, ctx: &mut ViewContext<Self>) {
+        if self
+            .input_suggestions
+            .as_ref(ctx)
+            .native_confirmation()
+            .is_some()
+        {
+            self.answer_native_completion_confirmation(false, ctx);
+            return;
+        }
+        if self.native_completion_grid_is_active(ctx) {
+            self.navigate_native_completion(0, 1, ctx);
+            return;
+        }
         if self.suggestions_mode_model.as_ref(ctx).is_visible() {
             if self.input_suggestions.as_ref(ctx).is_empty() {
                 self.close_input_suggestions_and_restore_buffer(true, true, ctx);
@@ -2508,6 +2615,17 @@ impl Input {
                 self.send_input_sync_event(edit_origin, ctx);
 
                 let mode = self.suggestions_mode_model.as_ref(ctx).mode().clone();
+                if self
+                    .native_completion_preview
+                    .as_ref()
+                    .is_some_and(|(buffer, cursor)| {
+                        buffer == &self.buffer_text(ctx)
+                            && *cursor == self.start_byte_index_of_last_selection(ctx).as_usize()
+                    })
+                    && !matches!(mode, InputSuggestionsMode::HistoryUp { .. })
+                {
+                    return;
+                }
                 match &mode {
                     InputSuggestionsMode::CompletionSuggestions {
                         replacement_start,
@@ -2519,6 +2637,12 @@ impl Input {
                         let replacement_start = *replacement_start;
                         let editor_text = self.buffer_text(ctx);
                         let cursor_position = self.start_byte_index_of_last_selection(ctx);
+                        if completion_results.match_strategy == MatchStrategy::Shell {
+                            self.native_completion_preview = None;
+                            self.close_input_suggestions(false, ctx);
+                            self.open_completion_suggestions(CompletionsTrigger::AsYouType, ctx);
+                            return;
+                        }
                         let current_word =
                             editor_text.get(replacement_start..cursor_position.as_usize());
                         let current_selected_item =
@@ -2537,8 +2661,7 @@ impl Input {
                         let old_buffer_text_original = buffer_text_original.clone();
                         if *trigger == CompletionsTrigger::AsYouType
                             && (!self.is_classic_completions_enabled(ctx)
-                                || (self.is_classic_completions_enabled(ctx)
-                                    && selected_item_differs_from_current_word))
+                                || selected_item_differs_from_current_word)
                         {
                             // For as-you-type completions, we recalculate suggestions rather than
                             // filtering, since typing could involve moving to a new parameter
@@ -2639,6 +2762,21 @@ impl Input {
                             completion_results,
                             ..
                         } => {
+                            if completion_results.match_strategy == MatchStrategy::Shell {
+                                if self.native_completion_preview.as_ref().is_some_and(
+                                    |(buffer, cursor)| {
+                                        buffer != &self.buffer_text(ctx)
+                                            || *cursor
+                                                != self
+                                                    .start_byte_index_of_last_selection(ctx)
+                                                    .as_usize()
+                                    },
+                                ) {
+                                    self.native_completion_preview = None;
+                                    self.close_input_suggestions(false, ctx);
+                                }
+                                return;
+                            }
                             let replacement_start = *replacement_start;
                             let buffer_text_original = buffer_text_original.clone();
                             let completion_results = completion_results.clone();
@@ -2675,6 +2813,12 @@ impl Input {
                             .set_value(count, ctx));
                     }
                 });
+            }
+            EditorEvent::Navigate(NavigationKey::Left) => {
+                self.native_completion_horizontal(-1, ctx)
+            }
+            EditorEvent::Navigate(NavigationKey::Right) => {
+                self.native_completion_horizontal(1, ctx)
             }
             EditorEvent::Navigate(NavigationKey::Up) => {
                 self.editor_up(ctx);
@@ -3158,38 +3302,12 @@ impl Input {
         ctx: &mut ViewContext<'_, Input>,
     ) {
         let buffer_text = self.buffer_text(ctx);
+        let use_native_shell_completions = completion_context
+            .session
+            .shell()
+            .supports_native_shell_completions();
 
-        // The 'ForceNativeShellCompletions' user pref can be used to unconditionally
-        // generate and show native shell completion results (i.e. regardless of whether or
-        // not we have completion results via completion specs).
-        let force_native_shell_completions = ctx
-            .private_user_preferences()
-            .read_value("ForceNativeShellCompletions")
-            .ok()
-            .flatten()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(false);
-
-        let use_native_shell_completions = (FeatureFlag::NativeShellCompletions.is_enabled() || force_native_shell_completions)
-            && completion_context
-                .session
-                .shell()
-                .supports_native_shell_completions()
-            // For now, don't use native shell completions for multi-line commands.
-            && !buffer_text.contains('\n');
-
-        let fallback_strategy = match completions_trigger {
-            CompletionsTrigger::Keybinding if !use_native_shell_completions => {
-                CompletionsFallbackStrategy::FilePaths
-            }
-            _ => CompletionsFallbackStrategy::None,
-        };
-
-        if self.is_completions_while_typing_turned_on(ctx) {
-            if let Some(last_abort_handle) = self.completions_abort_handle.take() {
-                last_abort_handle.abort();
-            }
-        }
+        self.cancel_pending_completions();
 
         let Some(session_id) = self.completer_data().active_block_session_id() else {
             return;
@@ -3199,19 +3317,23 @@ impl Input {
         });
 
         let cursor_position = cursor_position.as_usize();
-        let native_results_fut = if use_native_shell_completions {
-            // If we're using native shell completions, construct a future that
-            // will be resolved with any completions data provided by the shell.
+        let native_results_rx = if use_native_shell_completions {
+            self.native_completion_pending = (completions_trigger
+                == CompletionsTrigger::Keybinding)
+                .then(|| PendingNativeCompletion {
+                    buffer: buffer_text.clone(),
+                    cursor: cursor_position,
+                    keys: Vec::new(),
+                });
             let (results_tx, results_rx) = async_channel::unbounded();
             ctx.dispatch_typed_action(&TerminalAction::RunNativeShellCompletions {
-                buffer_text: buffer_text[0..cursor_position].to_owned(),
+                buffer_text: buffer_text.clone(),
+                cursor_position: before_cursor_text.chars().count(),
                 results_tx,
             });
-            async move { results_rx.recv().await.ok() }.boxed()
+            Some(results_rx)
         } else {
-            // If not, we can immediately say that there are no completion
-            // results from the shell.
-            futures::future::ready(None).boxed()
+            None
         };
 
         let completion_session = completion_context.session.clone();
@@ -3219,49 +3341,65 @@ impl Input {
         let abort_handle = ctx
             .spawn_abortable(
                 async move {
-                    let suggestions = completer::suggestions(
-                        before_cursor_text.as_str(),
-                        cursor_position,
-                        session_env_vars.as_ref(),
-                        CompleterOptions {
-                            match_strategy: matcher,
-                            fallback_strategy,
-                            suggest_file_path_completions_only: false,
-                            parse_quotes_as_literals: false,
-                        },
-                        &completion_context,
-                    )
-                    .await;
-
-                    let suggestions = match suggestions {
-                        Some(s) if !s.suggestions.is_empty() && !force_native_shell_completions => {
-                            Some(s)
-                        }
-                        _ => native_results_fut.await.map(|results| {
-                            let suggestions = results.into_iter().map(Into::into).collect_vec();
-
-                            let token_end = cursor_position;
-                            // Within the section of the buffer from the start
-                            // to the end of this token...
-                            let token_start = buffer_text[0..token_end]
-                                // Find the last whitespace char before the token end.
-                                .rfind(char::is_whitespace)
-                                // If we find one, the token start is the next char.
-                                .map(|pos| pos + 1)
-                                // Otherwise, the start is the beginning of the buffer.
-                                .unwrap_or_default();
-
-                            SuggestionResults {
-                                replacement_span: (token_start, token_end).into(),
-                                suggestions,
-                                match_strategy: MatchStrategy::Fuzzy,
+                    let mut shell_prefix = None;
+                    let suggestions = if let Some(results_rx) = native_results_rx {
+                        results_rx.recv().await.ok().map(|mut results| {
+                            if let Some(index) = results
+                                .iter()
+                                .position(|result| result.list_info().is_some())
+                            {
+                                let prefix = results.remove(index);
+                                let list_info =
+                                    prefix.list_info().expect("prefix has list geometry");
+                                shell_prefix = Some((prefix.into(), list_info));
                             }
-                        }),
+                            SuggestionResults {
+                                replacement_span: (0, buffer_text.len()).into(),
+                                suggestions: results
+                                    .into_iter()
+                                    .map(MatchedSuggestion::from)
+                                    .unique_by(|candidate| candidate.replacement().to_owned())
+                                    .collect(),
+                                match_strategy: MatchStrategy::Shell,
+                            }
+                        })
+                    } else {
+                        completer::suggestions(
+                            before_cursor_text.as_str(),
+                            cursor_position,
+                            session_env_vars.as_ref(),
+                            CompleterOptions {
+                                match_strategy: matcher,
+                                fallback_strategy: CompletionsFallbackStrategy::FilePaths,
+                                suggest_file_path_completions_only: false,
+                                parse_quotes_as_literals: false,
+                            },
+                            &completion_context,
+                        )
+                        .await
                     };
 
-                    (suggestions, completions_trigger, editor_snapshot)
+                    (
+                        suggestions,
+                        shell_prefix,
+                        completions_trigger,
+                        editor_snapshot,
+                    )
                 },
-                |input, (suggestions, completions_trigger, editor_model), ctx| {
+                move |input,
+                      (suggestions, shell_prefix, completions_trigger, editor_model),
+                      ctx| {
+                    input.completions_abort_handle = None;
+                    if use_native_shell_completions {
+                        input.handle_native_completion_results(
+                            suggestions,
+                            shell_prefix,
+                            completions_trigger,
+                            editor_model,
+                            ctx,
+                        );
+                        return;
+                    }
                     input.handle_completion_suggestions_results(
                         suggestions,
                         completions_trigger,
@@ -3342,6 +3480,129 @@ impl Input {
         point.ok()
     }
 
+    fn handle_native_completion_results(
+        &mut self,
+        results: Option<SuggestionResults>,
+        prefix: Option<(MatchedSuggestion, NativeCompletionListInfo)>,
+        trigger: CompletionsTrigger,
+        snapshot: EditorSnapshot,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let current = self
+            .editor
+            .read(ctx, |editor, ctx| editor.snapshot_model(ctx));
+        if current.text() != snapshot.text() || current.selections() != snapshot.selections() {
+            self.native_completion_pending = None;
+            return;
+        }
+        let pending = self.native_completion_pending.take();
+        self.apply_native_completion_results(results, prefix, trigger, ctx);
+        if let Some(pending) = pending {
+            ctx.dispatch_typed_action_deferred(InputAction::ReplayNativeCompletionKeys(
+                pending.keys,
+            ));
+        }
+    }
+
+    fn apply_native_completion_results(
+        &mut self,
+        results: Option<SuggestionResults>,
+        prefix: Option<(MatchedSuggestion, NativeCompletionListInfo)>,
+        trigger: CompletionsTrigger,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let Some((prefix, list_info)) = prefix else {
+            self.close_input_suggestions(true, ctx);
+            return;
+        };
+        let Some(mut results) = results.filter(|results| !results.suggestions.is_empty()) else {
+            self.close_input_suggestions(true, ctx);
+            return;
+        };
+        if trigger == CompletionsTrigger::Keybinding {
+            let prefix_cursor = prefix
+                .suggestion
+                .cursor_offset
+                .expect("Zsh completion must include a cursor offset");
+            let prefix_changed = prefix.replacement() != self.buffer_text(ctx)
+                || prefix_cursor != self.start_byte_index_of_last_selection(ctx).as_usize();
+            self.abort_latest_autosuggestion_future();
+            self.native_completion_preview = Some((prefix.replacement().to_owned(), prefix_cursor));
+            if prefix_changed {
+                self.insert_completion_result_into_editor(
+                    prefix.replacement(),
+                    0,
+                    Some(prefix_cursor),
+                    Executing::No,
+                    ctx,
+                );
+            }
+            self.editor
+                .update(ctx, |editor, ctx| editor.clear_autosuggestion(ctx));
+            if results.suggestions.len() == 1 || prefix_changed {
+                self.close_input_suggestions(false, ctx);
+                ctx.notify();
+                return;
+            }
+        } else if list_info.requires_confirmation {
+            // Automatic suggestions cannot open or bypass an interactive question.
+            self.close_input_suggestions(false, ctx);
+            return;
+        }
+        let buffer_text_original = self.buffer_text(ctx);
+        let cursor = self.start_byte_index_of_last_selection(ctx).as_usize();
+        self.native_completion_preview = Some((buffer_text_original.clone(), cursor));
+        self.abort_latest_autosuggestion_future();
+        self.editor
+            .update(ctx, |editor, ctx| editor.clear_autosuggestion(ctx));
+        // Display the completed word, keeping the complete shell buffer for insertion.
+        let word_start = buffer_text_original[..cursor]
+            .rfind(|ch: char| ch.is_whitespace() || ch == '/')
+            .map_or(0, |index| index + 1);
+        for candidate in &mut results.suggestions {
+            if candidate.suggestion.display.as_str() != candidate.replacement() {
+                continue;
+            }
+            let end = candidate
+                .suggestion
+                .cursor_offset
+                .expect("Zsh completion must include a cursor offset");
+            if let Some(word) = candidate.replacement().get(word_start..end) {
+                candidate.suggestion.display = word.trim_end().into();
+            }
+        }
+        results.replacement_span = (0, buffer_text_original.len()).into();
+        self.suggestions_mode_model.update(ctx, |model, ctx| {
+            model.set_mode(
+                InputSuggestionsMode::CompletionSuggestions {
+                    replacement_start: 0,
+                    buffer_text_original: buffer_text_original.clone(),
+                    completion_results: results.clone(),
+                    trigger,
+                    menu_position: TabCompletionsMenuPosition::AtLastCursor,
+                },
+                ctx,
+            );
+        });
+        let native_width =
+            self.size_info(ctx).pane_width_px().as_f32() - 2. * *TERMINAL_VIEW_PADDING_LEFT;
+        self.input_suggestions.update(ctx, |suggestions, ctx| {
+            suggestions.prefix_search_for_tab_completion(
+                &buffer_text_original,
+                &results,
+                TabCompletionsPreselectOption::Unselected,
+                ctx,
+            );
+            suggestions.set_native_completion_presentation(native_width, list_info, ctx);
+        });
+        self.editor.update(ctx, |editor, _| {
+            editor.set_propagate_horizontal_navigation_keys(
+                PropagateHorizontalNavigationKeys::AlwaysAndNoOp,
+            )
+        });
+        ctx.notify();
+    }
+
     fn handle_completion_suggestions_results(
         &mut self,
         results: Option<SuggestionResults>,
@@ -3385,6 +3646,7 @@ impl Input {
                         self.insert_completion_result_into_editor(
                             only_prefix_suggestion.replacement(),
                             results.replacement_span.start(),
+                            only_prefix_suggestion.suggestion.cursor_offset,
                             Executing::No,
                             ctx,
                         );
@@ -3532,20 +3794,25 @@ impl Input {
         &mut self,
         completion_result: &str,
         replacement_start: usize,
+        cursor_offset: Option<usize>,
         executing: Executing,
         ctx: &mut ViewContext<Input>,
     ) {
         let is_completions_as_you_type_enabled = self.is_completions_while_typing_turned_on(ctx);
         self.editor.update(ctx, |input, ctx| {
-            let cursor_end_offset = input.end_byte_index_of_last_selection(ctx);
+            let cursor_end_offset = if cursor_offset.is_some() {
+                ByteOffset::from(input.buffer_text(ctx).len())
+            } else {
+                input.end_byte_index_of_last_selection(ctx)
+            };
 
             // Add a space to the end if the end of the selection/replacement
             // is at the end of the buffer and the completion result doesn't end with a slash.
             // If completions as you type is turned on and classic completions is off, then
             // _don't_ add a space.
             let is_classic_completions_enabled = self.is_classic_completions_enabled(ctx);
-            let replacement: Cow<str> = if (!is_completions_as_you_type_enabled
-                || is_classic_completions_enabled)
+            let replacement: Cow<str> = if cursor_offset.is_none()
+                && (!is_completions_as_you_type_enabled || is_classic_completions_enabled)
                 && cursor_end_offset.as_usize() == input.buffer_text(ctx).len()
                 && !completion_result.ends_with(self.path_separators(ctx).main)
                 && executing == Executing::No
@@ -3561,6 +3828,12 @@ impl Input {
                 PlainTextEditorViewAction::AcceptCompletionSuggestion,
                 ctx,
             );
+            if let Some(offset) = cursor_offset {
+                input.select_ranges_by_byte_offset(
+                    [ByteOffset::from(offset)..ByteOffset::from(offset)],
+                    ctx,
+                );
+            }
         });
     }
 
@@ -3584,6 +3857,15 @@ impl Input {
     }
 
     fn input_shift_tab(&mut self, ctx: &mut ViewContext<Self>) {
+        if self
+            .input_suggestions
+            .as_ref(ctx)
+            .native_confirmation()
+            .is_some()
+        {
+            self.answer_native_completion_confirmation(false, ctx);
+            return;
+        }
         if self
             .suggestions_mode_model
             .as_ref(ctx)
@@ -3698,6 +3980,15 @@ impl Input {
     /// If tab is not bound to "open completion suggestions menu" nor is the suggestions menu
     /// already open, inserts a tab char into the input editor.
     fn input_tab(&mut self, ctx: &mut ViewContext<Self>) {
+        if self
+            .input_suggestions
+            .as_ref(ctx)
+            .native_confirmation()
+            .is_some()
+        {
+            self.answer_native_completion_confirmation(true, ctx);
+            return;
+        }
         // We have to manually check if "tab" is bound to
         // `InputAction::MaybeOpenCompletionSuggestions` here because the child `EditorView`
         // handles the actual tab keypress event -- the handler method attached to the
@@ -3708,6 +3999,33 @@ impl Input {
             bindings::keybinding_name_to_keystroke(OPEN_COMPLETIONS_KEYBINDING_NAME, ctx)
                 .map(|keystroke| keystroke.key == "tab")
                 .unwrap_or_default();
+
+        let buffer = self.buffer_text(ctx);
+        let cursor = self.start_byte_index_of_last_selection(ctx).as_usize();
+        if let Some(pending) = &mut self.native_completion_pending {
+            if pending.buffer == buffer && pending.cursor == cursor {
+                pending.keys.push(NativeCompletionKey::Tab);
+                return;
+            }
+            self.cancel_pending_completions();
+        }
+
+        if let InputSuggestionsMode::CompletionSuggestions {
+            completion_results,
+            trigger,
+            ..
+        } = self.suggestions_mode_model.as_ref(ctx).mode()
+        {
+            if completion_results.match_strategy == MatchStrategy::Shell {
+                if *trigger == CompletionsTrigger::AsYouType {
+                    self.open_completion_suggestions(CompletionsTrigger::Keybinding, ctx);
+                } else {
+                    self.input_suggestions
+                        .update(ctx, |suggestions, ctx| suggestions.select_next(ctx));
+                }
+                return;
+            }
+        }
 
         let replacement_start_opt = if let InputSuggestionsMode::CompletionSuggestions {
             replacement_start,
@@ -3842,7 +4160,9 @@ impl Input {
 
     fn should_enter_accept_completion_suggestion(&self, app: &AppContext) -> bool {
         let InputSuggestionsMode::CompletionSuggestions {
-            replacement_start, ..
+            replacement_start,
+            completion_results,
+            ..
         } = self.suggestions_mode_model.as_ref(app).mode()
         else {
             return false;
@@ -3850,24 +4170,16 @@ impl Input {
         let completions_while_typing = self.is_completions_while_typing_turned_on(app);
         let selected_item = self.input_suggestions.as_ref(app).get_selected_item_text();
 
-        // If classic completions is enabled, accept the suggestion if an item is selected.
-        if self.is_classic_completions_enabled(app) {
-            return self
-                .input_suggestions
-                .as_ref(app)
-                .get_selected_item()
-                .is_some();
-        }
-        // If completions as you type is disabled, accept the suggestion if an item is selected.
-        if !completions_while_typing {
+        if completion_results.match_strategy == MatchStrategy::Shell
+            || self.is_classic_completions_enabled(app)
+            || !completions_while_typing
+        {
             return selected_item.is_some();
         }
 
         let path_separators = self.path_separators(app).all;
 
-        // At this point, we know completions as you type is enabled and classic completions
-        // is disabled. Accept the completion unless the buffer already matches the selected item
-        // (in which case, just execute the command).
+        // Automatic suggestions execute when the selected item already matches the input.
         let current_buffer_text = self.editor.as_ref(app).buffer_text(app);
         selected_item.is_none_or(|selected_item| {
             let Some(replacement) = &current_buffer_text.get(*replacement_start..) else {
@@ -3926,6 +4238,24 @@ impl Input {
     }
 
     pub(crate) fn input_enter(&mut self, ctx: &mut ViewContext<Self>) {
+        if self
+            .input_suggestions
+            .as_ref(ctx)
+            .native_confirmation()
+            .is_some()
+        {
+            self.answer_native_completion_confirmation(false, ctx);
+            return;
+        }
+        let buffer = self.buffer_text(ctx);
+        let cursor = self.start_byte_index_of_last_selection(ctx).as_usize();
+        if let Some(pending) = &mut self.native_completion_pending {
+            if pending.buffer == buffer && pending.cursor == cursor {
+                pending.keys.push(NativeCompletionKey::Enter);
+                return;
+            }
+            self.cancel_pending_completions();
+        }
         if CLIAgentSessionsModel::as_ref(ctx).is_input_open(self.terminal_view_id) {
             ctx.emit(Event::SubmitCLIAgentInput {
                 text: self.buffer_text(ctx),
@@ -4153,10 +4483,7 @@ impl Input {
     ) {
         start_trace!("command_execution:start");
 
-        // Abort running completions since we're about to execute a command.
-        if let Some(abort_handle) = self.completions_abort_handle.take() {
-            abort_handle.abort();
-        }
+        self.cancel_pending_completions();
         self.abort_latest_autosuggestion_future();
 
         if let Some(future_handle) = self.decorations_future_handle.take() {
@@ -4341,9 +4668,19 @@ impl Input {
         }
 
         let input_box = Container::new(
-            ConstrainedBox::new(Clipped::new(ChildView::new(&self.editor).finish()).finish())
-                .with_max_height(editor_height_rounded_down.as_f32())
+            ConstrainedBox::new(
+                Clipped::new(
+                    NativeCompletionInput::new(
+                        ChildView::new(&self.editor).finish(),
+                        self.editor.clone(),
+                        self.input_suggestions.clone(),
+                    )
+                    .finish(),
+                )
                 .finish(),
+            )
+            .with_max_height(editor_height_rounded_down.as_f32())
+            .finish(),
         )
         .with_padding_right(*TERMINAL_VIEW_PADDING_LEFT)
         .with_padding_bottom(bottom_padding)
@@ -4423,6 +4760,23 @@ impl TypedActionView for Input {
 
     fn handle_action(&mut self, action: &InputAction, ctx: &mut ViewContext<Self>) {
         match action {
+            InputAction::ReplayNativeCompletionKeys(keys) => {
+                if let Some((key, remaining)) = keys.split_first() {
+                    match key {
+                        NativeCompletionKey::Tab => self.input_tab(ctx),
+                        NativeCompletionKey::Enter => self.input_enter(ctx),
+                    }
+                    // Flush selection and confirmation events before the next key.
+                    if !remaining.is_empty() {
+                        ctx.dispatch_typed_action_deferred(
+                            InputAction::ReplayNativeCompletionKeys(remaining.to_vec()),
+                        );
+                    }
+                }
+            }
+            InputAction::AnswerNativeCompletionConfirmation(yes) => {
+                self.answer_native_completion_confirmation(*yes, ctx)
+            }
             InputAction::RemoveImage(index) => {
                 if *index < self.pending_images.len() {
                     self.pending_images.remove(*index);
@@ -4539,6 +4893,10 @@ impl Autosuggester for Input {
         result: AutoSuggestionResult,
         ctx: &mut ViewContext<Self>,
     ) {
+        if matches!(self.suggestions_mode_model.as_ref(ctx).mode(), InputSuggestionsMode::CompletionSuggestions { completion_results, .. } if completion_results.match_strategy == MatchStrategy::Shell)
+        {
+            return;
+        }
         let buffer_text = result.buffer_text;
         if self.editor.as_ref(ctx).buffer_text(ctx) != buffer_text {
             return;

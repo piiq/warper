@@ -7,9 +7,7 @@ use crate::terminal::event::{
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::ansi;
 use crate::terminal::model::bootstrap::BootstrapStage;
-use crate::terminal::model::completions::{
-    ShellCompletion, ShellCompletionUpdate, ShellData as CompletionsShellData,
-};
+use crate::terminal::model::completions::ShellCompletion;
 use crate::terminal::model::escape_sequences::ModeProvider;
 use crate::terminal::model::index::VisibleRow;
 use crate::terminal::model::iterm_image::{ITermImage, ITermImageMetadata};
@@ -289,16 +287,6 @@ enum IsReceivingInBandCommandOutput {
     No,
 }
 
-/// Represents whether or not bytes read from the PTY should be considered completions output.
-enum IsReceivingCompletionsOutput {
-    /// We're currently expecting completions data to come over the PTY.
-    /// The exact data we're expecting depends on the [`CompletionsShellData`] type.
-    Yes { pending: CompletionsShellData },
-
-    /// PTY output should be handled normally.
-    No,
-}
-
 /// Represents whether or not bytes read from the PTY should be considered iTerm image data.
 enum IsReceivingITermImageData {
     /// We're currently expecting chunks of image data to come over the PTY to form the entire image.
@@ -395,7 +383,7 @@ pub struct TerminalModel {
     /// them to the active grid.
     ignore_reset_grid_after_in_band_generator: bool,
 
-    is_receiving_completions_output: IsReceivingCompletionsOutput,
+    pending_completions: Option<Vec<ShellCompletion>>,
 
     is_receiving_iterm_image_data: IsReceivingITermImageData,
 
@@ -927,7 +915,7 @@ impl TerminalModel {
             is_receiving_in_band_command_output: IsReceivingInBandCommandOutput::No,
             #[cfg(windows)]
             ignore_reset_grid_after_in_band_generator: false,
-            is_receiving_completions_output: IsReceivingCompletionsOutput::No,
+            pending_completions: None,
             is_receiving_iterm_image_data: IsReceivingITermImageData::No,
             is_receiving_kitty_image_data: IsReceivingKittyActionData::No,
             handled_exit: false,
@@ -1608,9 +1596,6 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn input(&mut self, c: char) {
-        // TODO: we should figure out what it means to be simultaneously expecing
-        // in-band command output and completions data, which is technically possible
-        // with the current data structures.
         if let IsReceivingInBandCommandOutput::Yes { output } =
             &mut self.is_receiving_in_band_command_output
         {
@@ -1619,12 +1604,6 @@ impl ansi::Handler for TerminalModel {
                 output.input(c);
                 return;
             }
-        } else if let IsReceivingCompletionsOutput::Yes {
-            pending: CompletionsShellData::Raw { output },
-        } = &mut self.is_receiving_completions_output
-        {
-            output.push(c);
-            return;
         }
 
         delegate!(self.input(c))
@@ -1707,13 +1686,6 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn linefeed(&mut self) -> ScrollDelta {
-        if matches!(
-            self.is_receiving_completions_output,
-            IsReceivingCompletionsOutput::Yes { .. }
-        ) {
-            return ScrollDelta::zero();
-        }
-
         delegate!(self.linefeed())
     }
 
@@ -1726,13 +1698,6 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn newline(&mut self) {
-        if matches!(
-            self.is_receiving_completions_output,
-            IsReceivingCompletionsOutput::Yes { .. }
-        ) {
-            return;
-        }
-
         delegate!(self.newline());
     }
 
@@ -1922,14 +1887,6 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn prompt_marker(&mut self, marker: ansi::PromptMarker) {
-        if matches!(
-            self.is_receiving_completions_output,
-            IsReceivingCompletionsOutput::Yes { .. }
-        ) && matches!(marker, ansi::PromptMarker::StartPrompt { .. })
-        {
-            self.end_completions_output();
-        }
-
         let event = match &marker {
             ansi::PromptMarker::StartPrompt { kind } => match kind {
                 ansi::PromptKind::Initial => HandlerEvent::PromptStart,
@@ -2148,66 +2105,24 @@ impl ansi::Handler for TerminalModel {
         }
     }
 
-    fn start_completions_output(&mut self, data: CompletionsShellData) {
-        self.is_receiving_completions_output = IsReceivingCompletionsOutput::Yes { pending: data };
+    fn start_completions_output(&mut self) {
+        self.pending_completions = Some(Vec::new());
     }
 
     fn end_completions_output(&mut self) {
-        match std::mem::replace(
-            &mut self.is_receiving_completions_output,
-            IsReceivingCompletionsOutput::No,
-        ) {
-            IsReceivingCompletionsOutput::Yes { pending } => {
-                self.event_proxy
-                    .send_terminal_event(Event::CompletionsFinished(pending.into()));
-            }
-            IsReceivingCompletionsOutput::No => {
-                log::warn!("Tried to unexpectedly end completions output.")
-            }
+        if let Some(results) = self.pending_completions.take() {
+            self.event_proxy
+                .send_terminal_event(Event::CompletionsFinished(results));
+        } else {
+            log::warn!("Unexpected end of shell completion results");
         }
     }
 
     fn on_completion_result_received(&mut self, completion_result: ShellCompletion) {
-        match &mut self.is_receiving_completions_output {
-            IsReceivingCompletionsOutput::Yes {
-                pending: CompletionsShellData::IncrementallyTyped { output },
-            } => {
-                output.push(completion_result);
-            }
-            IsReceivingCompletionsOutput::Yes {
-                pending: CompletionsShellData::Raw { .. },
-            } => {
-                log::warn!(
-                    "Received typed completion result but expected to be in raw completions mode"
-                );
-            }
-            IsReceivingCompletionsOutput::No => {
-                log::warn!("Unexpectedly received completion result");
-            }
-        }
-    }
-
-    fn update_last_completion_result(&mut self, completion_update: ShellCompletionUpdate) {
-        match &mut self.is_receiving_completions_output {
-            IsReceivingCompletionsOutput::Yes {
-                pending: CompletionsShellData::IncrementallyTyped { output },
-            } => {
-                if let Some(last_item) = output.last_mut() {
-                    last_item.update(completion_update);
-                } else {
-                    log::warn!("Received update last completion result OSC before any completion results have been received");
-                }
-            }
-            IsReceivingCompletionsOutput::Yes {
-                pending: CompletionsShellData::Raw { .. },
-            } => {
-                log::warn!(
-                    "Received typed completion result but expected to be in raw completions mode"
-                );
-            }
-            IsReceivingCompletionsOutput::No => {
-                log::warn!("Unexpectedly received completion result");
-            }
+        if let Some(results) = &mut self.pending_completions {
+            results.push(completion_result);
+        } else {
+            log::warn!("Shell completion result received outside a batch");
         }
     }
 

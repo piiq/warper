@@ -2530,7 +2530,24 @@ impl AppContext {
 
                 ctx.report_active_cursor_position_update();
             }),
-            build_scene_callback: Box::new(move |window, ctx| ctx.build_scene(window_id, window)),
+            build_scene_callback: Box::new(move |window, ctx| {
+                // Native focus notifications can arrive after the first paint.
+                // Initialize the cached focus state before rendering cursors.
+                // Unit tests explicitly control focus through their model.
+                if !ctx.is_unit_test {
+                    WindowManager::handle(ctx).update(ctx, |manager, ctx| {
+                        let active_window = if manager.app_is_active() {
+                            manager.active_window()
+                        } else {
+                            None
+                        };
+                        if manager.state().active_window != active_window {
+                            manager.set_active_window(active_window, ctx);
+                        }
+                    });
+                }
+                ctx.build_scene(window_id, window)
+            }),
             frame_callback: Box::new(move |ctx| {
                 ctx.trigger_on_frame_drawn_callbacks(window_id);
             }),

@@ -8,7 +8,9 @@ use crate::meta::{Span, SpannedItem};
 use crate::parsers::simple::command_at_cursor_position;
 use crate::parsers::ParsedToken;
 use crate::parsers::{classify_command, simple::parse_for_completions};
-use crate::signatures::testing::{create_test_command_registry, test_signature};
+use crate::signatures::testing::{
+    create_test_command_registry, git_signature, ls_signature, simple_signature, test_signature,
+};
 use crate::signatures::CommandRegistry;
 use string_offset::ByteOffset;
 
@@ -85,7 +87,11 @@ fn completes_command_names() {
     );
 
     assert_eq!(
-        location("cargo", CommandRegistry::default(), 5),
+        location(
+            "cargo",
+            create_test_command_registry([simple_signature("cargo")]),
+            5
+        ),
         vec![LocationType::Command {
             is_recognized: true,
             parsed_token: ParsedToken::new("cargo")
@@ -177,8 +183,22 @@ fn completes_argument_command() {
 
 #[test]
 fn completes_flags_having_one_hyphen() {
+    let mut git = git_signature();
+    let mut paths = ls_signature().arguments.unwrap();
+    paths[0].display_name = None;
+    git.subcommands
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|signature| signature.name == "add")
+        .unwrap()
+        .arguments = Some(paths);
     assert_eq!(
-        location("bundle -", CommandRegistry::default(), 8),
+        location(
+            "bundle -",
+            create_test_command_registry([simple_signature("bundle")]),
+            8
+        ),
         vec![LocationType::Flag {
             command_name: "bundle".to_owned().spanned(Span::new(0, 6)),
             flag_name: Some("-".to_owned().spanned(Span::new(7, 8)))
@@ -186,7 +206,7 @@ fn completes_flags_having_one_hyphen() {
     );
 
     assert_eq!(
-        location("git add -", CommandRegistry::default(), 9),
+        location("git add -", create_test_command_registry([git]), 9),
         vec![
             LocationType::Argument {
                 command_name: ("git add".to_string().spanned(Span::new(0, 7))),

@@ -166,14 +166,25 @@ pub(super) fn add_input_suggestions_overlays(
         InputSuggestionsMode::CompletionSuggestions { menu_position, .. } => {
             let relative_position_id = menu_position.to_position_id(input.editor.id());
             stack.add_positioned_overlay_child(
-                input.render_completion_suggestions_menu(appearance, menu_positioning),
+                input.render_completion_suggestions_menu(appearance, menu_positioning, app),
                 OffsetPositioning::from_axes(
-                    PositioningAxis::relative_to_stack_child(
-                        &relative_position_id,
-                        PositionedElementOffsetBounds::WindowByPosition,
-                        OffsetType::Pixel(0.),
-                        AnchorPair::new(XAxisAnchor::Left, XAxisAnchor::Left),
-                    ),
+                    if input.input_suggestions.as_ref(app).native_width().is_some() {
+                        PositioningAxis::relative_to_parent(
+                            ParentOffsetBounds::WindowByPosition,
+                            OffsetType::Pixel(
+                                *PADDING_LEFT
+                                    - input.input_suggestions.as_ref(app).native_text_inset(),
+                            ),
+                            AnchorPair::new(XAxisAnchor::Left, XAxisAnchor::Left),
+                        )
+                    } else {
+                        PositioningAxis::relative_to_stack_child(
+                            &relative_position_id,
+                            PositionedElementOffsetBounds::WindowByPosition,
+                            OffsetType::Pixel(0.),
+                            AnchorPair::new(XAxisAnchor::Left, XAxisAnchor::Left),
+                        )
+                    },
                     PositioningAxis::relative_to_stack_child(
                         &relative_position_id,
                         PositionedElementOffsetBounds::Unbounded,

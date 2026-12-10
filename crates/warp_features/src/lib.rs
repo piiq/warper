@@ -105,10 +105,6 @@ pub enum FeatureFlag {
     /// Playground for reducing Warp UI clutter.
     MinimalistUI,
 
-    /// Enables support for using native shell completions to supplement our
-    /// completion specs.
-    NativeShellCompletions,
-
     /// Adds avatar to the tab bar.
     AvatarInTabBar,
 

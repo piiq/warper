@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use itertools::Itertools;
-use warp_command_signatures::{
+use warp_completion_metadata::{
     Alias, AliasGeneratorName, Argument, ArgumentType, CommandBuilder, CommandSignatureGenerators,
     Generator, GeneratorName, GeneratorResults, Importance, IsArgumentOptional, Opt, Order,
     ParserDirectives, Priority, Signature, Suggestion as MetadataSuggestion, Template,
@@ -11,6 +11,61 @@ use warp_command_signatures::{
 use warp_util::path::ShellFamily;
 
 use super::{TEST_ALIAS_COMMAND, TEST_GENERATOR_1_COMMAND, TEST_GENERATOR_2_COMMAND};
+
+pub fn simple_signature(name: &str) -> Signature {
+    Signature {
+        name: name.into(),
+        alias_generator: None,
+        description: None,
+        arguments: None,
+        subcommands: None,
+        options: None,
+        priority: Priority::default(),
+        parser_directives: Default::default(),
+    }
+}
+
+pub fn command_wrapper_signature(name: &str) -> Signature {
+    let mut signature = simple_signature(name);
+    signature.arguments = Some(vec![Argument {
+        display_name: Some("command".into()),
+        description: None,
+        is_variadic: false,
+        is_command: true,
+        argument_types: vec![],
+        optional: IsArgumentOptional::Required,
+        skip_generator_validation: false,
+    }]);
+    signature
+}
+
+pub fn mv_signature() -> Signature {
+    let mut signature = ls_signature();
+    signature.name = "mv".into();
+    signature.options = Some(
+        ["-f", "-i", "-n", "-v"]
+            .into_iter()
+            .map(|name| Opt {
+                exact_string: vec![name.into()],
+                description: None,
+                arguments: None,
+                required: false,
+                priority: Priority::default(),
+            })
+            .collect(),
+    );
+    signature
+}
+
+pub fn chmod_signature() -> Signature {
+    let mut signature = ls_signature();
+    signature.name = "chmod".into();
+    signature.arguments.as_mut().unwrap()[0].argument_types = ["664", "744", "777", "a+rx", "u+x"]
+        .into_iter()
+        .map(create_argument_suggestion)
+        .collect();
+    signature
+}
 
 pub fn test_generators() -> CommandSignatureGenerators {
     CommandSignatureGenerators::new("test")
@@ -712,7 +767,7 @@ pub fn test_signature() -> Signature {
                     is_variadic: false,
                     is_command: false,
                     argument_types: vec![ArgumentType::Template(Template {
-                        type_name: warp_command_signatures::TemplateType::FilesAndFolders,
+                        type_name: warp_completion_metadata::TemplateType::FilesAndFolders,
                         filter_name: None,
                     })],
                     optional: IsArgumentOptional::Required,
@@ -804,7 +859,7 @@ pub fn cd_signature() -> Signature {
             argument_types: vec![
                 create_hidden_argument_suggestion('-'),
                 ArgumentType::Template(Template {
-                    type_name: warp_command_signatures::TemplateType::Folders { must_exist: true },
+                    type_name: warp_completion_metadata::TemplateType::Folders { must_exist: true },
                     filter_name: None,
                 }),
             ],
@@ -880,7 +935,7 @@ pub fn ls_signature() -> Signature {
             is_variadic: true,
             is_command: false,
             argument_types: vec![ArgumentType::Template(Template {
-                type_name: warp_command_signatures::TemplateType::FilesAndFolders,
+                type_name: warp_completion_metadata::TemplateType::FilesAndFolders,
                 filter_name: None,
             })],
             optional: IsArgumentOptional::Optional(None),
@@ -951,7 +1006,7 @@ pub fn add_content_signature() -> Signature {
                 is_variadic: false,
                 is_command: false,
                 argument_types: vec![ArgumentType::Template(Template {
-                    type_name: warp_command_signatures::TemplateType::FilesAndFolders,
+                    type_name: warp_completion_metadata::TemplateType::FilesAndFolders,
                     filter_name: None,
                 })],
                 optional: IsArgumentOptional::Optional(None),
@@ -963,7 +1018,7 @@ pub fn add_content_signature() -> Signature {
                 is_variadic: false,
                 is_command: false,
                 argument_types: vec![ArgumentType::Template(Template {
-                    type_name: warp_command_signatures::TemplateType::FilesAndFolders,
+                    type_name: warp_completion_metadata::TemplateType::FilesAndFolders,
                     filter_name: None,
                 })],
                 optional: IsArgumentOptional::Optional(None),
@@ -1006,7 +1061,7 @@ pub fn add_content_signature() -> Signature {
                     is_variadic: false,
                     is_command: false,
                     argument_types: vec![ArgumentType::Template(Template {
-                        type_name: warp_command_signatures::TemplateType::FilesAndFolders,
+                        type_name: warp_completion_metadata::TemplateType::FilesAndFolders,
                         filter_name: None,
                     })],
                     optional: IsArgumentOptional::Required,

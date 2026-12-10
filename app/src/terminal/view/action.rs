@@ -123,6 +123,7 @@ pub enum TerminalAction {
     ControlSequence(Vec<u8>),
     RunNativeShellCompletions {
         buffer_text: String,
+        cursor_position: usize,
         results_tx: async_channel::Sender<Vec<ShellCompletion>>,
     },
     KeyDown(String),

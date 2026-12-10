@@ -5,7 +5,7 @@ description = "A local-first terminal"
 edition = "2021"
 autobins = false
 name = "warp"
-version = "0.9.1"
+version = "0.10.0"
 publish.workspace = true
 license.workspace = true
 
@@ -189,7 +189,7 @@ warp_isolation_platform.workspace = true
 notify-debouncer-full.workspace = true
 rustls.workspace = true
 sysinfo.workspace = true
-warp-command-signatures = { workspace = true, features = ["embed-signatures"] }
+warp-completion-metadata.workspace = true
 is_executable = "1.0.1"
 gethostname = "1.1.0"
 watcher.workspace = true

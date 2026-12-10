@@ -89,9 +89,9 @@ pub fn wire_up_pty_controller_with_view<T: EventLoopSender>(
                     );
                 }
             }
-            view::Event::RunNativeShellCompletions { buffer_text, results_tx  } => {
+            view::Event::RunNativeShellCompletions { buffer_text, cursor_position, results_tx  } => {
                 controller.update(ctx, |controller, ctx| {
-                    controller.run_native_shell_completions(buffer_text.clone(), results_tx.clone(), ctx);
+                    controller.run_native_shell_completions(buffer_text.clone(), *cursor_position, results_tx.clone(), ctx);
                 });
             }
             _ => {}
