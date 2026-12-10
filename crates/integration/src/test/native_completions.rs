@@ -421,6 +421,7 @@ fn native_menu_stays_closed(
     }
 }
 
+#[cfg(unix)]
 fn native_menu_presentation_is(
     described_flags: bool,
 ) -> impl FnMut(&mut warpui::App, warpui::WindowId) -> warpui::integration::AssertionOutcome {
@@ -721,6 +722,7 @@ fn plain_zsh_buffer_is(
     }
 }
 
+#[cfg(unix)]
 fn integrated_completion_state(
     expected: &'static str,
     selected: bool,
@@ -943,6 +945,7 @@ pub fn test_native_zsh_large_list_user_configuration() -> Builder {
         )
 }
 
+#[cfg(unix)]
 fn native_confirmation_is(
     expected: bool,
 ) -> impl FnMut(&mut warpui::App, warpui::WindowId) -> warpui::integration::AssertionOutcome {
