@@ -10403,8 +10403,6 @@ impl TypedActionView for TerminalView {
             MaybeHoverSecret { secret_handle } => self.maybe_hover_secret(*secret_handle, ctx),
             MaybeDismissToolTip { from_keybinding } => {
                 if !self.dismiss_tooltips(ctx) && *from_keybinding {
-                    // If we are not dismissing the link tooltip, pass the esc escape sequence
-                    // down to the terminal.
                     self.keydown_on_terminal("\u{1b}", ctx)
                 }
             }
@@ -10989,6 +10987,9 @@ impl View for TerminalView {
         // Add keyboard protocol context if enabled.
         if model_lock.is_term_mode_set(TermMode::KEYBOARD_PROTOCOL) {
             context.set.insert(init::KEYBOARD_PROTOCOL_ENABLED_KEY);
+        }
+        if self.is_any_tooltip_open() {
+            context.set.insert(init::TERMINAL_TOOLTIP_OPEN_KEY);
         }
 
         if CLIAgentSessionsModel::as_ref(app)

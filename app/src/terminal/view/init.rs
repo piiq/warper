@@ -33,6 +33,7 @@ pub const SELECT_PREVIOUS_BLOCK_ACTION_NAME: &str = "terminal:select_previous_bl
 
 pub const INPUT_BOX_VISIBLE_KEY: &str = "InputVisible";
 pub const KEYBOARD_PROTOCOL_ENABLED_KEY: &str = "KeyboardProtocolEnabled";
+pub(super) const TERMINAL_TOOLTIP_OPEN_KEY: &str = "TerminalTooltipOpen";
 pub const CLI_AGENT_SESSION_ACTIVE_KEY: &str = "CLIAgentSessionActive";
 
 /// Some keybindings will do different things in different contexts. We break
@@ -43,13 +44,13 @@ fn init_overlapping_keybindings(app: &mut AppContext) {
 
     let escape_key: &str = "escape";
 
-    // No Active Block Context
+    // Let the keyboard protocol encode Escape when no tooltip needs dismissal.
     app.register_fixed_bindings([FixedBinding::new(
         escape_key,
         TerminalAction::MaybeDismissToolTip {
             from_keybinding: true,
         },
-        id!("Terminal"),
+        id!("Terminal") & (!id!(KEYBOARD_PROTOCOL_ENABLED_KEY) | id!(TERMINAL_TOOLTIP_OPEN_KEY)),
     )]);
 }
 
