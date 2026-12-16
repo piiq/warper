@@ -551,6 +551,81 @@ fn test_alt_screen_copy_on_select() {
 }
 
 #[test]
+fn alt_screen_right_click_reports_press_and_release_to_pty() {
+    App::test((), |mut app| async move {
+        initialize_app_for_terminal_view(&mut app);
+        let (window_id, terminal) = add_window_with_id_and_terminal(&mut app, None);
+        let pty_writes = capture_pty_writes(&mut app, &terminal);
+
+        let size_info = terminal.update(&mut app, |view, _| {
+            let mut model = view.model.lock();
+            model.set_mode(ansi::Mode::SwapScreen {
+                save_cursor_and_clear_screen: true,
+            });
+            model.set_mode(ansi::Mode::SgrMouse);
+            model.set_mode(ansi::Mode::ReportMouseClicks);
+            *view.size_info
+        });
+        let mut updated = HashSet::new();
+        updated.insert(app.root_view_id(window_id).unwrap());
+        let presenter = Rc::new(RefCell::new(Presenter::new(window_id)));
+        let position = vec2f(
+            2. * size_info.cell_width_px.as_f32(),
+            2. * size_info.cell_height_px.as_f32() - 1.,
+        );
+
+        app.update(|ctx| {
+            presenter.borrow_mut().invalidate(
+                WindowInvalidation {
+                    updated,
+                    ..Default::default()
+                },
+                ctx,
+            );
+            presenter.borrow_mut().build_scene(
+                vec2f(size_info.pane_width_px, size_info.pane_height_px),
+                1.,
+                None,
+                ctx,
+            );
+        });
+
+        let press = warpui::Event::RightMouseDown {
+            position,
+            cmd: false,
+            shift: false,
+            click_count: 1,
+        };
+        let release = |position, shift| warpui::Event::RightMouseUp {
+            position,
+            modifiers: ModifiersState {
+                shift,
+                ..Default::default()
+            },
+        };
+        let mut send = |event| {
+            app.update(|ctx| ctx.simulate_window_event(event, window_id, presenter.clone()))
+        };
+
+        assert!(send(press.clone()));
+        assert!(send(release(position, false)));
+        assert!(!send(release(position, false)), "No pending press");
+        assert!(send(press));
+        assert!(send(release(vec2f(-10., position.y()), true)));
+
+        assert_eq!(
+            *pty_writes.borrow(),
+            [
+                b"\x1b[<2;3;2M".to_vec(),
+                b"\x1b[<2;3;2m".to_vec(),
+                b"\x1b[<2;3;2M".to_vec(),
+                b"\x1b[<2;1;2m".to_vec(),
+            ]
+        );
+    })
+}
+
+#[test]
 fn test_alt_screen_select_with_sgr_mouse() {
     App::test((), |mut app| async move {
         initialize_app_for_terminal_view(&mut app);
@@ -2441,6 +2516,22 @@ fn test_scroll_position_doesnt_change_when_block_finished() {
     })
 }
 
+fn capture_pty_writes(
+    app: &mut App,
+    terminal: &ViewHandle<TerminalView>,
+) -> Rc<RefCell<Vec<Vec<u8>>>> {
+    let pty_writes: Rc<RefCell<Vec<Vec<u8>>>> = Rc::new(RefCell::new(Vec::new()));
+    let writes = pty_writes.clone();
+    app.update(|ctx| {
+        ctx.subscribe_to_view(terminal, move |_, event, _| {
+            if let Event::WriteBytesToPty { bytes } = event {
+                writes.borrow_mut().push(bytes.to_vec());
+            }
+        });
+    });
+    pty_writes
+}
+
 /// Sets up a CLI agent session, opens rich input, submits `text`, and returns
 /// the terminal handle and the collected PTY writes.
 #[allow(clippy::type_complexity)]
@@ -2450,15 +2541,7 @@ fn submit_rich_input_and_collect_pty_writes(
     text: &str,
 ) -> (ViewHandle<TerminalView>, Rc<RefCell<Vec<Vec<u8>>>>) {
     let terminal = add_window_with_terminal(app, None);
-    let pty_writes: Rc<RefCell<Vec<Vec<u8>>>> = Rc::new(RefCell::new(Vec::new()));
-    let writes = pty_writes.clone();
-    app.update(|ctx| {
-        ctx.subscribe_to_view(&terminal, move |_, event, _| {
-            if let Event::WriteBytesToPty { bytes } = event {
-                writes.borrow_mut().push(bytes.to_vec());
-            }
-        });
-    });
+    let pty_writes = capture_pty_writes(app, &terminal);
 
     terminal.update(app, |view, ctx| {
         CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {

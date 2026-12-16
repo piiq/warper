@@ -148,6 +148,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::any::Any;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -1215,6 +1216,7 @@ pub struct TerminalViewRenderContext {
 
 #[derive(Default)]
 struct TerminalViewMouseStates {
+    alt_screen_right_pressed: Rc<Cell<bool>>,
     grid_link_tooltip: MouseStateHandle,
     rich_content_link_tooltip: MouseStateHandle,
 
@@ -4006,6 +4008,7 @@ impl TerminalView {
                 });
             }
             ModelEvent::TerminalModeSwapped(mode) => {
+                self.mouse_states.alt_screen_right_pressed.set(false);
                 #[cfg(feature = "local_tty")]
                 {
                     let active_command = self
@@ -9127,6 +9130,7 @@ impl TerminalView {
         let mut alt_screen_element = AltScreenElement::new(
             self.model.clone(),
             render_context,
+            self.mouse_states.alt_screen_right_pressed.clone(),
             self.find_model.clone(),
             enforce_minimum_contrast,
             selection_range.map(|selection| match selection {
@@ -10399,8 +10403,6 @@ impl TypedActionView for TerminalView {
             MaybeHoverSecret { secret_handle } => self.maybe_hover_secret(*secret_handle, ctx),
             MaybeDismissToolTip { from_keybinding } => {
                 if !self.dismiss_tooltips(ctx) && *from_keybinding {
-                    // If we are not dismissing the link tooltip, pass the esc escape sequence
-                    // down to the terminal.
                     self.keydown_on_terminal("\u{1b}", ctx)
                 }
             }
@@ -10985,6 +10987,9 @@ impl View for TerminalView {
         // Add keyboard protocol context if enabled.
         if model_lock.is_term_mode_set(TermMode::KEYBOARD_PROTOCOL) {
             context.set.insert(init::KEYBOARD_PROTOCOL_ENABLED_KEY);
+        }
+        if self.is_any_tooltip_open() {
+            context.set.insert(init::TERMINAL_TOOLTIP_OPEN_KEY);
         }
 
         if CLIAgentSessionsModel::as_ref(app)

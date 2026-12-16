@@ -6063,6 +6063,20 @@ pub fn test_escape_sequences_sent_to_focused_terminal() -> Builder {
         )
 }
 
+fn right_click_in_alt_screen(position: Vector2F) -> TestStep {
+    TestStep::new("Right click in the alternate screen")
+        .with_event(Event::RightMouseDown {
+            position,
+            cmd: false,
+            shift: false,
+            click_count: 1,
+        })
+        .with_event(Event::RightMouseUp {
+            position,
+            modifiers: Default::default(),
+        })
+}
+
 // When SGR_MOUSE is set, that means we'll only intercept the mouse event
 // if mouse reporting is disabled. Since it's enabled in this case, that means
 // we shouldn't intercept (vim should handle the right-click) so we don't want to
@@ -6089,13 +6103,7 @@ pub fn test_alt_screen_context_menu_with_sgr_with_mouse_reporting() -> Builder {
                 .with_typed_characters(&[":set mouse=a"])
                 .with_keystrokes(&["enter"])
                 .add_assertion(assert_model_term_mode(TermMode::SGR_MOUSE, true)),
-            TestStep::new("Right click to try to open context menu but it shouldn't open")
-                .with_event(Event::RightMouseDown {
-                    position: Vector2F::new(500., 100.),
-                    cmd: false,
-                    shift: false,
-                    click_count: 1,
-                })
+            right_click_in_alt_screen(Vector2F::new(500., 100.))
                 .add_assertion(assert_context_menu_is_open(false)),
         ],
     );
@@ -6129,13 +6137,7 @@ pub fn test_alt_screen_context_menu_with_sgr_without_mouse_reporting() -> Builde
                 .with_typed_characters(&[":set mouse=a"])
                 .with_keystrokes(&["enter"])
                 .add_assertion(assert_model_term_mode(TermMode::SGR_MOUSE, true)),
-            TestStep::new("Right click to open context menu")
-                .with_event(Event::RightMouseDown {
-                    position: Vector2F::new(400., 100.),
-                    cmd: false,
-                    shift: false,
-                    click_count: 1,
-                })
+            right_click_in_alt_screen(Vector2F::new(400., 100.))
                 .add_assertion(assert_context_menu_is_open(true)),
             TestStep::new("Close the menu with escape")
                 .with_keystrokes(&["escape"])
@@ -6171,13 +6173,7 @@ pub fn test_alt_screen_context_menu_without_sgr_with_mouse_reporting() -> Builde
                 .with_typed_characters(&[":set mouse="])
                 .with_keystrokes(&["enter"])
                 .add_assertion(assert_model_term_mode(TermMode::SGR_MOUSE, false)),
-            TestStep::new("Right click to open context menu")
-                .with_event(Event::RightMouseDown {
-                    position: Vector2F::new(400., 100.),
-                    cmd: false,
-                    shift: false,
-                    click_count: 1,
-                })
+            right_click_in_alt_screen(Vector2F::new(400., 100.))
                 .add_assertion(assert_context_menu_is_open(true)),
             TestStep::new("Close the menu with escape")
                 .with_keystrokes(&["escape"])
@@ -6213,13 +6209,7 @@ pub fn test_alt_screen_context_menu_without_sgr_without_mouse_reporting() -> Bui
                 .with_typed_characters(&[":set mouse="])
                 .with_keystrokes(&["enter"])
                 .add_assertion(assert_model_term_mode(TermMode::SGR_MOUSE, false)),
-            TestStep::new("Right click to open context menu")
-                .with_event(Event::RightMouseDown {
-                    position: Vector2F::new(400., 100.),
-                    cmd: false,
-                    shift: false,
-                    click_count: 1,
-                })
+            right_click_in_alt_screen(Vector2F::new(400., 100.))
                 .add_assertion(assert_context_menu_is_open(true)),
             TestStep::new("Close the menu with escape")
                 .with_keystrokes(&["escape"])

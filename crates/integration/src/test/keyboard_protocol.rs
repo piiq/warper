@@ -64,7 +64,7 @@ fn assert_output_contains(
     }
 }
 
-/// Test that without keyboard protocol enabled, Shift+Enter sends \n
+/// Check legacy Escape, Shift+Enter and Enter without keyboard enhancement flags.
 pub fn test_keyboard_protocol_disabled_shift_enter() -> Builder {
     new_builder()
         .with_setup(setup_python_script!(
@@ -99,8 +99,8 @@ pub fn test_keyboard_protocol_disabled_shift_enter() -> Builder {
                 .set_timeout(Duration::from_secs(5)),
         )
         .with_step(
-            TestStep::new("Send Shift+Enter")
-                .with_keystrokes(&["shift-enter"])
+            TestStep::new("Send legacy Escape followed by Shift+Enter")
+                .with_keystrokes(&["escape", "shift-enter"])
                 .set_timeout(Duration::from_secs(5))
                 .add_assertion(|app, window_id| {
                     let terminal_view = single_terminal_view_for_tab(app, window_id, 0);
@@ -108,11 +108,13 @@ pub fn test_keyboard_protocol_disabled_shift_enter() -> Builder {
                         let model = view.model.lock();
                         let output = model.block_list().active_block().output_to_string();
 
-                        // Should see "Received byte: 0x0a" in the output (newline)
+                        let bytes = output
+                            .split("Received byte: ")
+                            .skip(1)
+                            .filter_map(|line| line.split_whitespace().next());
                         async_assert!(
-                            output.contains("0x0a"),
-                            "Expected Shift+Enter to send 0x0a (\\n), but output was: {}",
-                            output
+                            bytes.eq(["0x1b", "0x0a"]),
+                            "Expected one Escape byte and one newline, got: {output}"
                         )
                     })
                 }),
@@ -344,6 +346,21 @@ pub fn test_keyboard_protocol_query_and_apply_modes() -> Builder {
                 ),
         )
         .with_step(
+            TestStep::new("Wait for disambiguation mode")
+                .add_assertion(assert_output_contains(
+                    "query_1=b'\\x1b[?1u'",
+                    "Expected keyboard flag 1",
+                )),
+        )
+        .with_step(
+            TestStep::new("Send Escape with disambiguation enabled")
+                .with_keystrokes(&["escape"])
+                .add_assertion(assert_output_contains(
+                    "escape=b'\\x1b[27u'",
+                    "Expected Escape to send CSI 27 u",
+                )),
+        )
+        .with_step(
             TestStep::new("Verify query responses")
                 .set_timeout(Duration::from_secs(15))
                 .add_assertion(|app, window_id| {
@@ -352,14 +369,12 @@ pub fn test_keyboard_protocol_query_and_apply_modes() -> Builder {
                         let model = view.model.lock();
                         let output = model.block_list().active_block().output_to_string();
 
-                        // After set=1 → query should give ?1u
                         // After union 8 (onto 1) → query should give ?9u
                         // After diff 1 (from 9) → query should give ?8u
                         async_assert!(
-                            output.contains("query_1=b'\\x1b[?1u'")
-                                && output.contains("query_2=b'\\x1b[?9u'")
+                            output.contains("query_2=b'\\x1b[?9u'")
                                 && output.contains("query_3=b'\\x1b[?8u'"),
-                            "Expected query/apply responses (query_1=?1u, query_2=?9u, query_3=?8u), but output was: {}",
+                            "Expected query/apply responses (query_2=?9u, query_3=?8u), but output was: {}",
                             output
                         )
                     })
@@ -389,6 +404,15 @@ pub fn test_keyboard_protocol_report_all_keys_printable_and_cursor() -> Builder 
                 ),
         )
         .with_step(wait_for_protocol_enabled())
+        .with_step(
+            TestStep::new("Send Escape with keyboard reporting enabled")
+                .with_keystrokes(&["escape"])
+                .set_timeout(Duration::from_secs(5))
+                .add_assertion(assert_output_contains(
+                    "Complete sequence: '\\x1b[27u'",
+                    "Expected an unambiguous Escape key",
+                )),
+        )
         // Plain 'a' → ESC[97u
         .with_step(
             TestStep::new("Send plain 'a'")

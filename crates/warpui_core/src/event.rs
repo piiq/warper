@@ -26,6 +26,7 @@ impl DispatchedEvent {
             | Event::LeftMouseDragged { position, .. }
             | Event::MiddleMouseDown { position, .. }
             | Event::RightMouseDown { position, .. }
+            | Event::RightMouseUp { position, .. }
             | Event::BackMouseDown { position, .. }
             | Event::ForwardMouseDown { position, .. } => {
                 if !ctx.is_covered(Point::from_vec2f(position, z_index)) {
@@ -132,6 +133,10 @@ pub enum Event {
         cmd: bool,
         shift: bool,
         click_count: u32,
+    },
+    RightMouseUp {
+        position: Vector2F,
+        modifiers: ModifiersState,
     },
     /// One of the side buttons often found on external mice.
     /// It cycles forward between tabs by default.
@@ -263,6 +268,7 @@ impl InBoundsExt for Event {
             | LeftMouseUp { position, .. }
             | LeftMouseDragged { position, .. }
             | RightMouseDown { position, .. }
+            | RightMouseUp { position, .. }
             | MouseMoved { position, .. }
             | MiddleMouseDown { position, .. } => bounds.contains_point(*position),
             ModifierStateChanged { mouse_position, .. } => bounds.contains_point(*mouse_position),
@@ -337,6 +343,13 @@ impl Scale for Event {
                 cmd,
                 shift,
                 click_count,
+            },
+            Event::RightMouseUp {
+                position,
+                modifiers,
+            } => Event::RightMouseUp {
+                position: position.scale_up(zoom_factor),
+                modifiers,
             },
             Event::ForwardMouseDown {
                 position,

@@ -478,6 +478,7 @@ pub struct WindowState {
     device: Option<Device>,
     renderer_manager: Option<Rc<RefCell<RendererManager>>>,
     synthetic_drag_counter: Cell<usize>,
+    pub(super) control_click: Cell<bool>,
     executor: Rc<executor::Foreground>,
     ime_active: Cell<bool>,
     pub(super) capture_callback: RefCell<Option<FrameCaptureCallback>>,
@@ -591,6 +592,7 @@ impl Window {
                 renderer_manager: Some(renderer_manager),
                 device,
                 synthetic_drag_counter: Cell::new(0),
+                control_click: Cell::new(false),
                 executor,
                 ime_active: Cell::new(false),
                 capture_callback: RefCell::new(None),
@@ -1417,11 +1419,7 @@ extern "C-unwind" fn warp_handle_view_event(
 ) -> bool {
     let window = unsafe { get_window_state(this) };
     let event = unsafe {
-        super::event::from_native(
-            native_event,
-            Some(window.logical_size().y()),
-            false, /* is_first_mouse */
-        )
+        super::event::from_native(native_event, Some(window), false /* is_first_mouse */)
     };
     if let Some(mut event) = event {
         match event {
@@ -1457,8 +1455,7 @@ extern "C-unwind" fn warp_handle_view_event(
 #[no_mangle]
 extern "C-unwind" fn warp_handle_first_mouse_event(this: &Object, native_event: id) -> bool {
     let window = unsafe { get_window_state(this) };
-    let event =
-        unsafe { super::event::from_native(native_event, Some(window.logical_size().y()), true) };
+    let event = unsafe { super::event::from_native(native_event, Some(window), true) };
     if let Some(event) = event {
         return app::callback_dispatcher()
             .for_window(&Window(window.clone()))

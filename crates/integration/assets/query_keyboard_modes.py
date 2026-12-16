@@ -1,11 +1,5 @@
-#!/usr/bin/env python3
-"""Tests Kitty keyboard protocol apply-mode semantics (set, union, diff) and query responses.
+"""Query Kitty keyboard flags after set, union and subtraction, and read Escape with flag 1."""
 
-Sends a sequence of CSI = u mode changes (set flags=1, union flags=8, diff flags=1)
-with CSI ? u queries after each, then prints the query responses. Used by
-test_keyboard_protocol_query_and_apply_modes to verify that the terminal
-correctly tracks flag arithmetic (1 → 9 → 8).
-"""
 import re
 import select
 import sys
@@ -57,6 +51,7 @@ try:
     send("\x1b[?u")
     response_1 = read_query_response(timeout_seconds=2.0)
     out(f"query_1={response_1!r}")
+    out(f"escape={sys.stdin.buffer.read(5)!r}")
 
     send("\x1b[=8;2u")
     send("\x1b[?u")

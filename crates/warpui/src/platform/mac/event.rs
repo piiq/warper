@@ -15,6 +15,7 @@ use pathfinder_geometry::vector::vec2f;
 use super::{
     keycode::{scancode_to_physicalkey, Keycode},
     utils::unicode_char_to_key,
+    window::WindowState,
 };
 
 // Unpublished but widely known and stable flags for distinguishing left/right alt.
@@ -40,13 +41,14 @@ fn native_key_code_to_key_code(native_key_code: u16) -> Option<KeyCode> {
     }
 }
 
+/// Converts an AppKit event to a window event. `is_first_mouse` marks the click
+/// that activates an inactive window.
+///
 /// # Safety
-/// This code is only unsafe since it requires interfacing with platform code.
-/// Creates an event from a native event, taking in the current window_height and whether this is
-/// the first mouse event on an inactive window that is causing the window to activate.
+/// `native_event` must point to a live `NSEvent` for the duration of this call.
 pub unsafe fn from_native(
     native_event: id,
-    window_height: Option<f32>,
+    window: Option<&WindowState>,
     is_first_mouse: bool,
 ) -> Option<Event> {
     let event_type = native_event.eventType();
@@ -60,6 +62,7 @@ pub unsafe fn from_native(
         _ => {}
     }
     let modifiers = modifier_flags_to_state(native_event.modifierFlags());
+    let window_height = window.map(|window| window.logical_size().y());
 
     match event_type {
         NSEventType::NSKeyDown => {
@@ -140,16 +143,18 @@ pub unsafe fn from_native(
                 key_code,
             })
         }
-        NSEventType::NSLeftMouseDown => window_height.map(|window_height| {
+        NSEventType::NSLeftMouseDown => {
+            // Match the release to the press even if Control changes before mouse-up.
+            window?.control_click.set(modifiers.ctrl);
             let position = vec2f(
                 native_event.locationInWindow().x as f32,
-                window_height - native_event.locationInWindow().y as f32,
+                window_height? - native_event.locationInWindow().y as f32,
             );
             let click_count = native_event.clickCount() as u32;
 
             // ctrl-click should actually be registered as a right-click
             // https://support.apple.com/guide/mac-help/right-click-mh35853/mac
-            if modifiers.ctrl {
+            Some(if modifiers.ctrl {
                 Event::RightMouseDown {
                     position,
                     cmd: modifiers.cmd,
@@ -163,15 +168,28 @@ pub unsafe fn from_native(
                     click_count,
                     is_first_mouse,
                 }
-            }
-        }),
-        NSEventType::NSLeftMouseUp => window_height.map(|window_height| Event::LeftMouseUp {
-            position: vec2f(
+            })
+        }
+        NSEventType::NSLeftMouseUp | NSEventType::NSRightMouseUp => {
+            let position = vec2f(
                 native_event.locationInWindow().x as f32,
-                window_height - native_event.locationInWindow().y as f32,
-            ),
-            modifiers,
-        }),
+                window_height? - native_event.locationInWindow().y as f32,
+            );
+            let right_click =
+                event_type == NSEventType::NSRightMouseUp || window?.control_click.replace(false);
+            Some(if right_click {
+                Event::RightMouseUp {
+                    position,
+                    modifiers,
+                }
+            } else {
+                Event::LeftMouseUp {
+                    position,
+                    modifiers,
+                }
+            })
+        }
+        NSEventType::NSLeftMouseDragged if window?.control_click.get() => None,
         NSEventType::NSLeftMouseDragged => {
             window_height.map(|window_height| Event::LeftMouseDragged {
                 position: vec2f(
