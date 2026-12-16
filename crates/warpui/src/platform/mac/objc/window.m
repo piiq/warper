@@ -421,12 +421,13 @@ void init_warp_nswindow(NSWindow<WarpWindowProtocol> *window, bool testMode, boo
             }
             break;
 
-        // The NSWindow's default sendEvent: implementation does not propagate RightMouseDown events
-        // from the application title bar to the content view when running a development build
-        // locally, though it is unclear why. This breaks the right-click context menu for tabs on
-        // local builds, so we propagate the RightMouseDown event manually.
+        // AppKit can skip the content view for title bar right-clicks in local builds.
+        // Forward both events so tabs and terminal apps receive the full click.
         case NSEventTypeRightMouseDown:
             [self.contentView rightMouseDown:event];
+            break;
+        case NSEventTypeRightMouseUp:
+            [self.contentView rightMouseUp:event];
             break;
         default:
             [super sendEvent:event];

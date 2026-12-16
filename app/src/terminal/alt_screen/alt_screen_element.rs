@@ -32,7 +32,9 @@ use warpui::event::{KeyState, ModifiersState};
 use warpui::text::SelectionType;
 
 use super::{should_intercept_mouse, should_intercept_scroll};
+use std::cell::Cell;
 use std::ops::{Deref as _, Range};
+use std::rc::Rc;
 use std::sync::Arc;
 use warpui::elements::{Axis, Fill, Point as UiPoint, ScrollData, ScrollableElement};
 use warpui::fonts::Properties;
@@ -49,6 +51,7 @@ use warpui::{EntityId, ModelHandle};
 
 pub struct AltScreenElement {
     model: Arc<FairMutex<TerminalModel>>,
+    right_pressed: Rc<Cell<bool>>,
     find_model: ModelHandle<TerminalFindModel>,
     is_terminal_focused: bool,
     is_terminal_selecting: bool,
@@ -82,6 +85,7 @@ impl AltScreenElement {
     pub fn new(
         model: Arc<FairMutex<TerminalModel>>,
         terminal_view_render_context: TerminalViewRenderContext,
+        right_pressed: Rc<Cell<bool>>,
         find_model: ModelHandle<TerminalFindModel>,
         enforce_minimum_contrast: EnforceMinimumContrast,
         selection_range: Option<Vec1<Range<Point>>>,
@@ -101,6 +105,7 @@ impl AltScreenElement {
 
         Self {
             model,
+            right_pressed,
             find_model,
             is_terminal_focused: terminal_view_render_context.is_terminal_focused,
             is_terminal_selecting: terminal_view_render_context.is_terminal_selecting,
@@ -261,13 +266,13 @@ impl AltScreenElement {
             return false;
         }
 
-        let point = self.coord_to_point(local_position);
-
         if should_intercept_mouse(&self.model.lock(), mouse_state.modifiers().shift, app) {
             ctx.dispatch_typed_action(TerminalAction::AltScreenContextMenu {
                 position: local_position,
             });
         } else {
+            self.right_pressed.set(true);
+            let point = self.coord_to_point(local_position);
             ctx.dispatch_typed_action(TerminalAction::AltMouseAction(mouse_state.set_point(point)));
         }
         true
@@ -675,6 +680,21 @@ impl Element for AltScreenElement {
         // Helper function to convert a global (window-space) position to a
         // local (element-space) one.
         let to_local = |position| position - bounds.origin() + vertical_scroll_pixels;
+
+        // The pane that reported the press owns the release, even if Shift or the pointer moved.
+        if let Event::RightMouseUp {
+            position,
+            modifiers,
+        } = event.raw_event()
+        {
+            if !self.right_pressed.take() {
+                return false;
+            }
+            let point = self.coord_to_point(to_local(*position));
+            let release = MouseState::new(MouseButton::Right, MouseAction::Released, *modifiers);
+            ctx.dispatch_typed_action(TerminalAction::AltMouseAction(release.set_point(point)));
+            return true;
+        }
 
         let z_index = self.z_index().expect("Z-index should exist.");
         let Some(event_at_z_index) = event.at_z_index(z_index, ctx) else {
